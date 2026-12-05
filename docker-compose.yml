@@ -7,9 +7,11 @@ services:
     container_name: shadowdebt_db
     restart: unless-stopped
     environment:
+      TZ: Asia/Kolkata
+      PGTZ: Asia/Kolkata
       POSTGRES_DB: ${POSTGRES_DB:-shadowdebt}
       POSTGRES_USER: ${POSTGRES_USER:-shadow_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_strong_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -30,8 +32,10 @@ services:
     restart: unless-stopped
     environment:
       TZ: Asia/Kolkata
-      DATABASE_URL: postgresql://${POSTGRES_USER:-shadow_user}:${POSTGRES_PASSWORD:-changeme_strong_password}@db:5432/${POSTGRES_DB:-shadowdebt}
-      SECRET_KEY: ${SECRET_KEY:-changeme_secret_key_min_32_chars}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shadow_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-shadowdebt}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       UPLOAD_DIR: /app/uploads
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
       ALERT_LEAD_DAYS: ${ALERT_LEAD_DAYS:-7}
@@ -90,9 +94,10 @@ services:
     command: python -m app.worker
     environment:
       TZ: Asia/Kolkata
-      DATABASE_URL: postgresql://${POSTGRES_USER:-shadow_user}:${POSTGRES_PASSWORD:-changeme_strong_password}@db:5432/${POSTGRES_DB:-shadowdebt}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shadow_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-shadowdebt}
       ALERT_LEAD_DAYS: ${ALERT_LEAD_DAYS:-7}
-      SECRET_KEY: ${SECRET_KEY:-changeme_secret_key_min_32_chars}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
     depends_on:
       db:
         condition: service_healthy

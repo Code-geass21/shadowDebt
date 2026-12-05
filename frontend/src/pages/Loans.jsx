@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 // Notice we added createLoanFee to the imports!
 import { getLoans, getPersons, createLoan, deleteLoan, cancelLoan, createLoanFee } from '../utils/api'
 import { formatCurrency, formatDate, statusColor, directionColor } from '../utils/format'
-import { exportLoansCSV, fullBackup } from '../utils/export'
+import { exportLoansCSV } from '../utils/export'
 import { Trash2, XCircle, Plus } from 'lucide-react'
 
 const EMPTY_LOAN = {
@@ -36,6 +36,7 @@ export default function Loans() {
   const [saving, setSaving]   = useState(false)
   const [search, setSearch]   = useState('')
   const [searchParams]        = useSearchParams()
+  const navigate              = useNavigate()
 
   const [filters, setFilters] = useState({
     direction: searchParams.get('direction') || '',
@@ -135,7 +136,7 @@ export default function Loans() {
           <button className="btn btn-secondary" onClick={exportLoansCSV} title="Export all loans to CSV">
             Export CSV
           </button>
-          <button className="btn btn-secondary" onClick={fullBackup} title="Download full backup">
+          <button className="btn btn-secondary" onClick={() => navigate('/backup')} title="Manage backups">
             Backup
           </button>
           <button className="btn btn-primary" onClick={() => { setForm(EMPTY_LOAN); setModal(true) }}>

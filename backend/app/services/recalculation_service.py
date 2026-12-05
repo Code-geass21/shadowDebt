@@ -1,16 +1,20 @@
-from sqlalchemy.orm import Session
-from sqlalchemy import text
-from decimal import Decimal
-from datetime import date, timedelta
 import calendar
+from datetime import date, timedelta
+from decimal import Decimal
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
 from app.utils.finance import calculate_pro_rata_interest, calculate_tax, get_30_360_days
+
 
 def _get_next_month_start(current_date: date) -> date:
     """Helper to find the 1st of the next month for exact date slicing."""
     _, last_day = calendar.monthrange(current_date.year, current_date.month)
     return date(current_date.year, current_date.month, last_day) + timedelta(days=1)
 
-def recalculate_loan_state(db: Session, loan_id: str):
+
+def recalculate_loan_state(db: Session, loan_id: str, commit: bool = True):
     # 1. Fetch Loan Details
     loan = db.execute(text("SELECT * FROM loans WHERE id = :id"), {"id": str(loan_id)}).mappings().first()
     if not loan:
@@ -219,4 +223,6 @@ def recalculate_loan_state(db: Session, loan_id: str):
         "status": new_status,
         "id": str(loan_id)
     })
-    db.commit()
+
+    if commit:
+        db.commit()

@@ -60,10 +60,13 @@ export default function Dashboard() {
     try {
       const result = await runFullBackup()
       markBackupDone()
+      const loanCount = result?.results?.json_export?.records?.loans ?? 0
+      const fileCount = result?.results?.uploads?.files_copied ?? 0
+      const sizeKb = result?.size_kb ?? 0
       toast.success(
-        `Backup complete! ${result.results.json_export.records.loans} loans, ` +
-        `${result.results.uploads.files_copied} files, ` +
-        `${result.size_kb}KB saved to backups folder`
+        `Backup complete! ${loanCount} loans, ` +
+        `${fileCount} files, ` +
+        `${sizeKb}KB saved to backups folder`
       )
     } catch {
       toast.error('Backup failed — check server logs')
@@ -100,7 +103,6 @@ export default function Dashboard() {
           <div className="page-sub">Your loan overview</div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {/* Time Travel Picker (Bulletproof Dropdown) */}
           {/* Time Travel Picker (Bulletproof Dropdown) */}
           <select
             className="btn btn-secondary"
@@ -298,7 +300,7 @@ export default function Dashboard() {
               <div key={t.target_id} style={{ background: 'var(--bg-tertiary)', borderRadius: 10, padding: 14 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                   <Link to={`/loans/${t.loan_id}`} style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-link)' }}>
-                     {t.person_name ? `${t.person_name}'s Goal` : 'Loan Target'}
+                    📌 {t.person_name ? `${t.person_name}'s Goal` : 'Loan Target'}
                   </Link>
                   <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                     {formatCurrency(t.paid_this_month, t.currency)} / {formatCurrency(t.monthly_amount, t.currency)}

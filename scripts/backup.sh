@@ -1,36 +1,58 @@
-#!/bin/bash
-# ─────────────────────────────────────────────
-#  Personal Loan Tracker — Backup Script
-#  Run: bash scripts/backup.sh
-# ─────────────────────────────────────────────
+#!/usr/bin/env bash
+set -euo pipefail
 
-BACKUP_DIR=~/docker/loan-tracker/backups
-DATE=$(date +%Y%m%d_%H%M%S)
-mkdir -p "$BACKUP_DIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+ENV_FILE="$REPO_ROOT/.env"
 
-echo "🔄 Starting backup at $DATE..."
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "ERROR: .env file not found at $ENV_FILE" >&2
+  exit 1
+fi
 
-# 1. Database dump
-echo "📦 Backing up database..."
-docker exec loan_tracker_db pg_dump \
-  -U loan_user loan_tracker \
-  > "$BACKUP_DIR/db_$DATE.sql"
+set -a
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+set +a
 
-# 2. Uploads volume
-echo "📁 Backing up uploads..."
-docker run --rm \
-  -v loan_tracker_uploads:/data \
-  -v "$BACKUP_DIR":/backup \
-  alpine tar czf /backup/uploads_$DATE.tar.gz -C /data . 2>/dev/null
+POSTGRES_USER="${POSTGRES_USER:-shadow_user}"
+POSTGRES_DB="${POSTGRES_DB:-shadowdebt}"
+API_BASE="${API_BASE:-http://127.0.0.1:54316/api}"
+DATE="$(date +%Y%m%d_%H%M%S)"
+OUT_DIR="$REPO_ROOT/backups/cli_$DATE"
+mkdir -p "$OUT_DIR"
 
-# 3. JSON export via API
-echo "📊 Exporting data as JSON..."
-curl -s -X POST http://localhost:8001/api/backup/run \
-  > "$BACKUP_DIR/data_$DATE.json"
+echo "Starting Shadow Debt backup -> $OUT_DIR"
 
-echo ""
-echo "✅ Backup complete! Files saved to $BACKUP_DIR:"
-ls -lh "$BACKUP_DIR" | grep "$DATE"
-echo ""
-echo "To restore database:"
-echo "  docker exec -i loan_tracker_db psql -U loan_user loan_tracker < $BACKUP_DIR/db_$DATE.sql"
+# 1. PostgreSQL dump
+SQL_FILE="$OUT_DIR/db_$DATE.sql"
+docker exec shadowdebt_db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > "$SQL_FILE"
+[[ -s "$SQL_FILE" ]] || { echo "ERROR: SQL dump is empty!" >&2; exit 1; }
+
+# 2. Uploads archive
+UPLOADS_ARCHIVE="$OUT_DIR/uploads_$DATE.tar.gz"
+if [[ -d "$REPO_ROOT/backend/uploads" ]]; then
+  tar -czf "$UPLOADS_ARCHIVE" -C "$REPO_ROOT/backend/uploads" .
+  [[ -s "$UPLOADS_ARCHIVE" ]] || { echo "ERROR: Uploads archive is empty!" >&2; exit 1; }
+else
+  echo "WARNING: $REPO_ROOT/backend/uploads does not exist; skipping uploads archive."
+fi
+
+# 3. Authenticated API backup trigger
+if [[ -n "${ADMIN_USERNAME:-}" && -n "${ADMIN_PASSWORD:-}" ]]; then
+  TOKEN="$(curl -fsS -X POST "$API_BASE/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\"}" \
+    | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")"
+
+  API_RESP="$OUT_DIR/api_backup_$DATE.json"
+  curl -fsS -X POST "$API_BASE/backup/run" \
+    -H "Authorization: Bearer $TOKEN" > "$API_RESP"
+  [[ -s "$API_RESP" ]] || { echo "ERROR: API backup response is empty!" >&2; exit 1; }
+  echo "API full backup triggered: $(cat "$API_RESP")"
+else
+  echo "NOTE: Set ADMIN_USERNAME and ADMIN_PASSWORD in .env (or export them) to also trigger /api/backup/run."
+fi
+
+echo "Backup complete:"
+ls -lh "$OUT_DIR"

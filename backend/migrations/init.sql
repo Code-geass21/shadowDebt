@@ -443,10 +443,3 @@ SELECT
     COALESCE(SUM(balance_due) FILTER (WHERE direction = 'lent'     AND status NOT IN ('settled','cancelled')), 0) AS total_receivable,
     COALESCE(SUM(balance_due) FILTER (WHERE direction = 'borrowed' AND status NOT IN ('settled','cancelled')), 0) AS total_payable
 FROM loans;
-
--- ─────────────────────────────────────────────
---  GRANT permissions (app user)
--- ─────────────────────────────────────────────
-
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES    IN SCHEMA public TO loan_user;
-GRANT USAGE, SELECT                  ON ALL SEQUENCES IN SCHEMA public TO loan_user;

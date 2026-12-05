@@ -34,8 +34,6 @@ CREATE TRIGGER trg_loan_fees_updated_at
 BEFORE UPDATE ON loan_fees
 FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON loan_fees TO loan_user;
-
 -- 5. Update Views to prevent breakage
 DROP VIEW IF EXISTS v_loan_summary CASCADE;
 

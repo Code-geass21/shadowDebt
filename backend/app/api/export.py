@@ -1,15 +1,18 @@
 import csv
 import io
-from fastapi import APIRouter, Depends
-from fastapi.responses import StreamingResponse, PlainTextResponse
-from sqlalchemy.orm import Session
-from sqlalchemy import text
 from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import PlainTextResponse, StreamingResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
 from app.database import get_db
 from app.models.loan import Loan
 from app.models.payment import Payment
 
 router = APIRouter()
+
 
 # ── Export all loans to CSV ───────────────────
 @router.get("/loans/csv")
@@ -39,6 +42,7 @@ def export_loans_csv(db: Session = Depends(get_db)):
         headers={"Content-Disposition": "attachment; filename=loans_export.csv"}
     )
 
+
 # ── Export payments for a loan to CSV ────────
 @router.get("/loans/{loan_id}/payments/csv")
 def export_payments_csv(loan_id: UUID, db: Session = Depends(get_db)):
@@ -64,6 +68,7 @@ def export_payments_csv(loan_id: UUID, db: Session = Depends(get_db)):
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=payments_{loan_id}.csv"}
     )
+
 
 # ── Loan statement as text ────────────────────
 @router.get("/loans/{loan_id}/statement")
@@ -122,33 +127,4 @@ def loan_statement(loan_id: UUID, db: Session = Depends(get_db)):
         iter([content]),
         media_type="text/plain",
         headers={"Content-Disposition": f"attachment; filename=statement_{loan_id}.txt"}
-    )
-
-# ── Full data export (JSON) ───────────────────
-@router.get("/full-backup")
-def full_backup(db: Session = Depends(get_db)):
-    import json
-    from datetime import date, datetime
-
-    def serial(obj):
-        if isinstance(obj, (date, datetime)):
-            return obj.isoformat()
-        return str(obj)
-
-    loans    = db.execute(text("SELECT * FROM v_loan_summary")).mappings().all()
-    persons  = db.execute(text("SELECT * FROM persons")).mappings().all()
-    payments = db.execute(text("SELECT * FROM payments ORDER BY payment_date")).mappings().all()
-
-    data = {
-        "exported_at": datetime.now().isoformat(),
-        "persons":     [dict(r) for r in persons],
-        "loans":       [dict(r) for r in loans],
-        "payments":    [dict(r) for r in payments],
-    }
-
-    content = json.dumps(data, default=serial, indent=2)
-    return StreamingResponse(
-        iter([content]),
-        media_type="application/json",
-        headers={"Content-Disposition": "attachment; filename=loan_tracker_backup.json"}
     )

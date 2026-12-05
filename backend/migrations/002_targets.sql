@@ -29,5 +29,3 @@ CREATE UNIQUE INDEX uq_target_loan_active
 CREATE TRIGGER trg_targets_updated_at
     BEFORE UPDATE ON targets
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-GRANT SELECT, INSERT, UPDATE, DELETE ON targets TO loan_user;

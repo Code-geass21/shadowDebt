@@ -11,5 +11,3 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 -- Insert the default light theme so the frontend has something to read immediately
 INSERT INTO app_settings (key, value) VALUES ('theme', 'light') ON CONFLICT DO NOTHING;
-
-GRANT SELECT, INSERT, UPDATE, DELETE ON app_settings TO loan_user;
