@@ -455,3 +455,23 @@ def test_dashboard_month_picker_returns_true_as_of_snapshot(client, db):
     usd_mar = next(c for c in mar.json()["by_currency"] if c["currency"] == "USD")
     assert usd_mar["total_receivable"] == "0.00"
     assert usd_mar["active_lent_count"] == 0
+
+
+def test_backup_list_orders_newest_first_regardless_of_prefix(client, db, tmp_path, monkeypatch):
+    _, token = _create_user_and_token(client, db)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    (tmp_path / "backup_20261201_100000").mkdir()
+    (tmp_path / "pre_restore_20261205_120000").mkdir()
+    (tmp_path / "backup_20261213_180000").mkdir()
+
+    monkeypatch.setattr(settings, "BACKUP_DIR", str(tmp_path))
+
+    res = client.get("/backup/list", headers=headers)
+    assert res.status_code == 200
+    names = [b["name"] for b in res.json()]
+    assert names == [
+        "backup_20261213_180000",
+        "pre_restore_20261205_120000",
+        "backup_20261201_100000",
+    ]

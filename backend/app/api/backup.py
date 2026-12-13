@@ -5,7 +5,7 @@ import re
 import shutil
 import subprocess
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from urllib.parse import unquote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -40,6 +40,14 @@ def _serial(obj):
     return str(obj)
 
 
+def _extract_timestamp(name: str) -> str:
+    if name.startswith("backup_"):
+        return name[len("backup_"):]
+    if name.startswith("pre_restore_"):
+        return name[len("pre_restore_"):]
+    return name
+
+
 def _prune_backups(prefix: str, keep: int):
     if not os.path.exists(settings.BACKUP_DIR) or keep <= 0:
         return
@@ -48,6 +56,7 @@ def _prune_backups(prefix: str, keep: int):
             d for d in os.listdir(settings.BACKUP_DIR)
             if d.startswith(f"{prefix}_") and os.path.isdir(os.path.join(settings.BACKUP_DIR, d))
         ],
+        key=lambda d: (_extract_timestamp(d), os.path.getmtime(os.path.join(settings.BACKUP_DIR, d))),
         reverse=True,
     )
     for old_dir in dirs[keep:]:
@@ -55,7 +64,8 @@ def _prune_backups(prefix: str, keep: int):
 
 
 def create_backup_snapshot(db: Session, prefix: str = "backup") -> dict:
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    now_local = datetime.now().astimezone()
+    timestamp = now_local.strftime("%Y%m%d_%H%M%S")
     dir_name = f"{prefix}_{timestamp}"
     backup_dir = os.path.join(settings.BACKUP_DIR, dir_name)
     os.makedirs(backup_dir, exist_ok=True)
@@ -65,7 +75,7 @@ def create_backup_snapshot(db: Session, prefix: str = "backup") -> dict:
     # 1. Full JSON export — MUST succeed or fail loudly (#42)
     try:
         data = {
-            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "exported_at": now_local.isoformat(),
             "app_version": "1.1.0",
             "schema_version": 2,
         }
@@ -165,8 +175,8 @@ def list_backups():
     if not os.path.exists(backup_root):
         return []
 
-    backups = []
-    for name in sorted(os.listdir(backup_root), reverse=True):
+    entries = []
+    for name in os.listdir(backup_root):
         full = os.path.join(backup_root, name)
         if os.path.isdir(full) and BACKUP_NAME_RE.match(name):
             files = []
@@ -177,14 +187,21 @@ def list_backups():
                     sz = os.path.getsize(fp)
                     size += sz
                     files.append({"name": f, "size_kb": round(sz / 1024, 1)})
-            backups.append({
-                "name": name,
-                "created": name.split("_", 1)[1] if name.startswith("backup_") else name.replace("pre_restore_", ""),
-                "size_kb": round(size / 1024, 1),
-                "files": files,
-                "path": full,
-            })
-    return backups
+            created = _extract_timestamp(name)
+            entries.append((
+                created,
+                os.path.getmtime(full),
+                {
+                    "name": name,
+                    "created": created,
+                    "size_kb": round(size / 1024, 1),
+                    "files": files,
+                    "path": full,
+                },
+            ))
+
+    entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in entries]
 
 
 @router.get("/{backup_name}/download")
