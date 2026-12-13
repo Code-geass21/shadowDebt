@@ -78,8 +78,8 @@ Orchestrated with Docker Compose across 5 containers on an isolated internal bri
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/Code-geass21/Personal-loan-tracker.git
-cd Personal-loan-tracker
+git clone https://github.com/Code-geass21/shadowDebt
+cd shadowDebt
 ```
 
 ### 2. Configure Environment Variables
