@@ -3,58 +3,74 @@ import { Link } from 'react-router-dom'
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from 'recharts'
-import { getDashboard, getTrends, getTargetsProgress, createTarget, updateTarget } from '../utils/api'
+import toast from 'react-hot-toast'
+import { getDashboard, getTrends, getTargetsProgress, createTarget } from '../utils/api'
 import { useBackupReminder } from '../hooks/useBackupReminder'
 import { runFullBackup } from '../utils/export'
-import toast from 'react-hot-toast'
-import { formatCurrency, formatDate, statusColor, directionColor } from '../utils/format'
+import { formatCurrency, formatDate, statusColor, directionColor, toCents } from '../utils/format'
 
-// --- NEW: Time Travel Helper ---
 const getRecentMonths = () => {
-  // THE FIX: Inject the All-Time option at the very beginning of the array
-  const months = [{ value: '', label: 'All-Time Summary' }];
-  const d = new Date();
+  const months = [{ value: '', label: 'All-Time Summary' }]
+  const d = new Date()
+  d.setDate(1) // Prevents month overflow on the 29th-31st (#35)
 
   for (let i = 0; i < 12; i++) {
-    const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    const label = d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-    months.push({ value, label });
-    d.setMonth(d.getMonth() - 1); // Go back one month
+    const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    const label = d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+    months.push({ value, label })
+    d.setMonth(d.getMonth() - 1)
   }
-  return months;
-};
-const recentMonths = getRecentMonths();
-// -------------------------------
+  return months
+}
+
+const recentMonths = getRecentMonths()
+
+const CURRENCY_SYMBOLS = {
+  INR: '₹',
+  EUR: '€',
+  USD: '$',
+  GBP: '£',
+}
 
 export default function Dashboard() {
-  const [data, setData]       = useState(null)
-  const [trends, setTrends]   = useState([])
-  const [targets, setTargets] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [data, setData]               = useState(null)
+  const [trends, setTrends]           = useState([])
+  const [targets, setTargets]         = useState([])
+  const [loading, setLoading]         = useState(true)
+  const [error, setError]             = useState(null)
+  const [trendCurrency, setTrendCurrency] = useState('')
+  const [targetCurrency, setTargetCurrency] = useState('INR')
   const [targetModal, setTargetModal] = useState(false)
   const [targetAmount, setTargetAmount] = useState('')
   const [savingTarget, setSavingTarget] = useState(false)
-  // THE FIX: Default back to the All-Time Summary when the app loads
-  const [selectedMonth, setSelectedMonth] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState('')
   const { showReminder, lastBackup, markBackupDone, dismiss } = useBackupReminder()
 
   const load = () => {
     setLoading(true)
-    // THE FIX: The Time Machine now powers the entire dashboard, not just the targets!
+    setError(null)
     Promise.all([
       getDashboard(selectedMonth || undefined),
-      getTrends(18),
+      getTrends(18, trendCurrency || undefined),
       getTargetsProgress(selectedMonth || undefined)
     ])
       .then(([d, t, tg]) => {
         setData(d.data)
         setTrends(t.data)
         setTargets(tg.data)
+        if (!trendCurrency && d.data?.by_currency?.length) {
+          setTrendCurrency(d.data.by_currency[0].currency)
+        }
+      })
+      .catch((err) => {
+        const msg = err.response?.data?.detail || 'Failed to load dashboard data'
+        setError(msg)
+        toast.error(msg)
       })
       .finally(() => setLoading(false))
   }
-  // Auto-reload data when the selected month changes!
-  useEffect(() => { load() }, [selectedMonth])
+
+  useEffect(() => { load() }, [selectedMonth, trendCurrency])
 
   const handleBackup = async () => {
     try {
@@ -76,34 +92,81 @@ export default function Dashboard() {
   const saveTarget = async () => {
     setSavingTarget(true)
     try {
-      await createTarget({ scope: 'global', monthly_amount: parseFloat(targetAmount), currency: 'INR' })
+      await createTarget({
+        scope: 'global',
+        monthly_amount: parseFloat(targetAmount),
+        currency: targetCurrency,
+      })
       toast.success('Target updated')
       setTargetModal(false)
       load()
-    } catch { toast.error('Failed to save target') }
-    finally { setSavingTarget(false) }
+    } catch {
+      toast.error('Failed to save target')
+    } finally {
+      setSavingTarget(false)
+    }
   }
 
   if (loading) return <div className="spinner-wrap"><div className="spinner" /></div>
-  if (!data)   return null
+
+  if (error) {
+    return (
+      <div className="card" style={{ padding: 24, textAlign: 'center' }}>
+        <div style={{ fontSize: 16, fontWeight: 700, color: '#dc2626', marginBottom: 8 }}>
+          ⚠ {error}
+        </div>
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>
+          Could not fetch the latest loan overview. Please try again.
+        </div>
+        <button className="btn btn-primary" onClick={load}>
+          ↻ Retry
+        </button>
+      </div>
+    )
+  }
+
+  if (!data) return null
 
   const { summary, overdue, due_soon, recent_loans, unread_alerts } = data
-  const netBalance = (summary.total_receivable || 0) - (summary.total_payable || 0)
-  const netCashflow = (summary.expected_monthly_in || 0) - (summary.expected_monthly_out || 0)
-  const expectedYield = summary.expected_yield || 0
+  const byCurrency = data.by_currency || []
+  const activeTrendCurrency = trendCurrency || summary?.currency || 'INR'
+  const trendSymbol = CURRENCY_SYMBOLS[activeTrendCurrency] || `${activeTrendCurrency} `
 
   const globalTarget = targets.find(t => t.scope === 'global')
   const loanTargets  = targets.filter(t => t.scope === 'loan')
+
+  const renderCurrencyValues = (fieldFn, colorFn) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2 }}>
+      {byCurrency.map(c => {
+        const val = fieldFn(c)
+        return (
+          <div
+            key={c.currency}
+            style={{
+              fontSize: byCurrency.length > 1 ? 18 : 24,
+              fontWeight: 700,
+              color: colorFn ? colorFn(val) : undefined,
+            }}
+          >
+            {formatCurrency(val, c.currency)}
+          </div>
+        )
+      })}
+    </div>
+  )
 
   return (
     <div>
       <div className="page-header">
         <div>
           <div className="page-title">Dashboard</div>
-          <div className="page-sub">Your loan overview</div>
+          <div className="page-sub">
+            {selectedMonth
+              ? `Portfolio snapshot as of ${data.as_of_date ? formatDate(data.as_of_date) : (recentMonths.find(m => m.value === selectedMonth)?.label || selectedMonth)}`
+              : 'Your all-time loan overview'}
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {/* Time Travel Picker (Bulletproof Dropdown) */}
           <select
             className="btn btn-secondary"
             value={selectedMonth}
@@ -116,7 +179,16 @@ export default function Dashboard() {
               </option>
             ))}
           </select>
-          <button className="btn btn-secondary" onClick={() => { setTargetAmount(globalTarget?.monthly_amount?.toString() || ''); setTargetModal(true) }}>🎯 Set Target</button>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              setTargetAmount(globalTarget?.monthly_amount?.toString() || '')
+              setTargetCurrency(globalTarget?.currency || summary?.currency || 'INR')
+              setTargetModal(true)
+            }}
+          >
+            🎯 Set Target
+          </button>
           <button className="btn btn-secondary" onClick={load}>↻ Refresh</button>
         </div>
       </div>
@@ -131,7 +203,9 @@ export default function Dashboard() {
           <span style={{ fontSize: 18 }}>💾</span>
           <div style={{ flex: 1 }}>
             <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-              {lastBackup ? `Last backup: ${lastBackup.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : 'You have never backed up your data'}
+              {lastBackup
+                ? `Last backup: ${lastBackup.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+                : 'You have never backed up your data'}
             </span>
             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
               Back up your loans, payments and attachments regularly
@@ -161,9 +235,7 @@ export default function Dashboard() {
             <div className="stat-icon" style={{ background: '#dcfce7' }}>📈</div>
             <div>
               <div className="stat-label">Total Receivable</div>
-              <div className="stat-value" style={{ color: '#16a34a' }}>
-                {formatCurrency(summary.total_receivable)}
-              </div>
+              {renderCurrencyValues(c => c.total_receivable, () => '#16a34a')}
               <div className="stat-sub">{summary.active_lent_count} active loans</div>
             </div>
           </div>
@@ -174,9 +246,7 @@ export default function Dashboard() {
             <div className="stat-icon" style={{ background: '#ffedd5' }}>📉</div>
             <div>
               <div className="stat-label">Total Payable</div>
-              <div className="stat-value" style={{ color: '#ea580c' }}>
-                {formatCurrency(summary.total_payable)}
-              </div>
+              {renderCurrencyValues(c => c.total_payable, () => '#ea580c')}
               <div className="stat-sub">{summary.active_borrowed_count} active loans</div>
             </div>
           </div>
@@ -209,42 +279,37 @@ export default function Dashboard() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', marginBottom: '20px' }}>
         <div className="card">
           <div className="stat-label">Net Principal Balance</div>
-          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 4 }}
-            className={netBalance >= 0 ? 'balance-positive' : 'balance-negative'}>
-            {formatCurrency(netBalance)}
-          </div>
+          {renderCurrencyValues(
+            c => c.net_principal_balance ?? (toCents(c.total_receivable) - toCents(c.total_payable)) / 100,
+            v => toCents(v) >= 0 ? '#16a34a' : '#dc2626'
+          )}
           <div className="stat-sub" style={{ marginTop: 4 }}>
-            {netBalance >= 0 ? 'You are owed more than you owe' : 'You owe more than you are owed'}
+            Receivable minus payable per currency
           </div>
         </div>
 
         <div className="card">
           <div className="stat-label">Expected Monthly Cashflow</div>
-          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 4 }}
-            className={netCashflow >= 0 ? 'balance-positive' : 'balance-negative'}>
-            {formatCurrency(netCashflow)} / mo
-          </div>
+          {renderCurrencyValues(
+            c => c.net_monthly_cashflow ?? (toCents(c.expected_monthly_in) - toCents(c.expected_monthly_out)) / 100,
+            v => toCents(v) >= 0 ? '#16a34a' : '#dc2626'
+          )}
           <div className="stat-sub" style={{ marginTop: 4 }}>
             Net EMI cashflow expected every 30 days
           </div>
         </div>
 
         <div className="card" style={{ background: 'var(--bg-tertiary)', border: '1px solid #bbf7d0' }}>
-          <div className="stat-label">Lifetime Expected Yield</div>
-          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 4, color: '#16a34a' }}>
-            {formatCurrency(expectedYield)}
-          </div>
+          <div className="stat-label">Interest Accrued (Active Lent)</div>
+          {renderCurrencyValues(c => c.interest_accrued || 0, () => '#16a34a')}
           <div className="stat-sub" style={{ marginTop: 4, color: 'var(--text-secondary)' }}>
-            Total projected profit from active loans
+            Interest accrued so far on active lent loans
           </div>
         </div>
 
-        {/* --- NEW: BAD DEBT METRIC --- */}
         <div className="card" style={{ background: 'var(--alert-red-bg)', border: '1px solid var(--alert-red-border)' }}>
           <div className="stat-label" style={{ color: '#991b1b' }}>Total Bad Debt (Defaulted)</div>
-          <div style={{ fontSize: 24, fontWeight: 700, marginTop: 4, color: '#dc2626' }}>
-            {formatCurrency(data.bad_debt)}
-          </div>
+          {renderCurrencyValues(c => c.bad_debt || 0, () => '#dc2626')}
           <div className="stat-sub" style={{ marginTop: 4, color: '#991b1b' }}>
             Unrecoverable lent capital
           </div>
@@ -253,20 +318,38 @@ export default function Dashboard() {
 
       {/* 18-Month Trend Chart */}
       <div className="card" style={{ marginBottom: 20 }}>
-        <div className="card-title">Lending vs Borrowing — Last 18 Months</div>
+        <div className="card-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span>Lending vs Borrowing — Last 18 Months</span>
+          {byCurrency.length > 1 && (
+            <select
+              className="select"
+              value={activeTrendCurrency}
+              onChange={(e) => setTrendCurrency(e.target.value)}
+              style={{ width: 'auto', padding: '4px 10px', fontSize: 12 }}
+            >
+              {byCurrency.map(c => (
+                <option key={c.currency} value={c.currency}>{c.currency}</option>
+              ))}
+            </select>
+          )}
+        </div>
         <div style={{ width: '100%', height: 300 }}>
           <ResponsiveContainer>
             <LineChart data={trends} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
               <XAxis dataKey="month" tick={{ fontSize: 11, fill: 'var(--text-secondary)' }} />
-              <YAxis tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
-                tickFormatter={(v) => `₹${(v/1000).toFixed(0)}k`} />
+              <YAxis
+                tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                tickFormatter={(v) => `${trendSymbol}${(v / 1000).toFixed(0)}k`}
+              />
               <Tooltip
                 contentStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: 8, fontSize: 12 }}
-                formatter={(v) => formatCurrency(v)} />
+                formatter={(v) => formatCurrency(v, activeTrendCurrency)}
+              />
               <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Line type="monotone" dataKey="cumulative_lent" name="Total Lent" stroke="#16a34a" strokeWidth={2} dot={false} />
-              <Line type="monotone" dataKey="cumulative_borrowed" name="Total Borrowed" stroke="#ea580c" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="outstanding_lent" name="Outstanding Lent" stroke="#16a34a" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="outstanding_borrowed" name="Outstanding Borrowed" stroke="#ea580c" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="cumulative_lost" name="Lifetime Loss (Defaults)" stroke="#dc2626" strokeWidth={2} strokeDasharray="5 4" dot={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -300,7 +383,7 @@ export default function Dashboard() {
               <div key={t.target_id} style={{ background: 'var(--bg-tertiary)', borderRadius: 10, padding: 14 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                   <Link to={`/loans/${t.loan_id}`} style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-link)' }}>
-                    📌 {t.person_name ? `${t.person_name}'s Goal` : 'Loan Target'}
+                    📍 {t.person_name ? `${t.person_name}'s Goal` : 'Loan Target'}
                   </Link>
                   <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                     {formatCurrency(t.paid_this_month, t.currency)} / {formatCurrency(t.monthly_amount, t.currency)}
@@ -425,11 +508,29 @@ export default function Dashboard() {
           <div className="modal" style={{ maxWidth: 400 }}>
             <div className="modal-title">🎯 Set Monthly Target</div>
             <div className="form-group">
-              <label className="label">Overall monthly payment target (₹)</label>
-              <input className="input" type="number" min="0" step="100"
+              <label className="label">Currency</label>
+              <select
+                className="select"
+                value={targetCurrency}
+                onChange={e => setTargetCurrency(e.target.value)}
+              >
+                <option value="INR">INR (₹)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD ($)</option>
+                <option value="GBP">GBP (£)</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="label">Overall monthly payment target ({CURRENCY_SYMBOLS[targetCurrency] || targetCurrency})</label>
+              <input
+                className="input"
+                type="number"
+                min="0"
+                step="100"
                 placeholder="e.g. 15000"
                 value={targetAmount}
-                onChange={e => setTargetAmount(e.target.value)} />
+                onChange={e => setTargetAmount(e.target.value)}
+              />
               <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 6 }}>
                 This tracks how much you pay across all loans each month.
               </div>

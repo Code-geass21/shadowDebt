@@ -5,8 +5,6 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' }
 })
 
-// --- NEW: INTERCEPT ALL NETWORK TRAFFIC ---
-
 // Automatically attach the token to every request
 api.interceptors.request.use(config => {
   const token = localStorage.getItem('token');
@@ -14,18 +12,29 @@ api.interceptors.request.use(config => {
   return config;
 });
 
-// Automatically log out if the backend rejects the token (Unauthorized)
+// Handle auth & password-change enforcement responses
 api.interceptors.response.use(
   response => response,
   error => {
-    if (error.response && error.response.status === 401) {
-      localStorage.removeItem('token');
-      window.location.href = '/login';
+    const status = error.response?.status
+    const url = error.config?.url || ''
+
+    if (status === 401) {
+      const isLoginReq = url.includes('/auth/login')
+      const onLoginPage = window.location.pathname === '/login'
+      if (!isLoginReq && !onLoginPage) {
+        localStorage.removeItem('token')
+        window.location.href = '/login'
+      }
+    } else if (status === 403 && window.location.pathname !== '/profile') {
+      const detail = String(error.response?.data?.detail || '').toLowerCase()
+      if (detail.includes('password change required')) {
+        window.location.href = '/profile'
+      }
     }
-    return Promise.reject(error);
+    return Promise.reject(error)
   }
-);
-// ------------------------------------------
+)
 
 // ── Dashboard ─────────────────────────────────
 export const getDashboard = (month) => api.get('/dashboard/', { params: { month } })
@@ -41,6 +50,9 @@ export const deletePerson = (id) => api.delete(`/persons/${id}`)
 // ── Loans ─────────────────────────────────────
 export const getLoans = (params = {}) => api.get('/loans/', { params })
 export const getLoan = (id) => api.get(`/loans/${id}`)
+export const getLoanSchedule = (id) => api.get(`/loans/${id}/schedule`)
+export const getPrecloseQuote = (id, params) => api.get(`/loans/${id}/preclose-quote`, { params })
+export const precloseLoan = (id, data) => api.post(`/loans/${id}/preclose`, data)
 export const createLoan = (data) => api.post('/loans/', data)
 export const updateLoan = (id, data) => api.patch(`/loans/${id}`, data)
 export const deleteLoan = (id) => api.delete(`/loans/${id}`)
@@ -66,11 +78,13 @@ export const deleteAttachment = (id) => api.delete(`/attachments/${id}`)
 
 // ── Alerts ────────────────────────────────────
 export const getAlerts = () => api.get('/alerts/')
+export const getUnreadAlertCount = () => api.get('/alerts/unread-count')
 export const dismissAlert = (id) => api.post(`/alerts/${id}/dismiss`)
 export const dismissAllAlerts = () => api.post('/alerts/dismiss-all')
 
 // ── Trends & Targets ──────────────────────────
-export const getTrends = (months = 18) => api.get(`/dashboard/trends?months=${months}`)
+export const getTrends = (months = 18, currency) =>
+api.get('/dashboard/trends', { params: { months, ...(currency ? { currency } : {}) } })
 export const getTargets = () => api.get('/targets/')
 export const getTargetsProgress = (month) => api.get('/targets/progress', { params: { month } })
 export const getGlobalTarget = (month) => api.get('/targets/global', { params: { month } })
@@ -79,7 +93,7 @@ export const createTarget = (data) => api.post('/targets/', data)
 export const updateTarget = (id, data) => api.patch(`/targets/${id}`, data)
 export const deleteTarget = (id) => api.delete(`/targets/${id}`)
 
-// --- LOAN FEES API ---
+// ── Loan Fees ─────────────────────────────────
 export const getLoanFees = (loanId) => api.get(`/loan-fees/loan/${loanId}`)
 export const createLoanFee = (data) => api.post('/loan-fees/', data)
 export const deleteLoanFee = (id) => api.delete(`/loan-fees/${id}`)

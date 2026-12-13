@@ -1,12 +1,15 @@
-from pydantic import BaseModel, EmailStr
-from typing import Optional
 from datetime import date, datetime
+from typing import Optional
 from uuid import UUID
-from app.models.person import RelationshipTag, KYCStatus, EntityType
+
+from pydantic import BaseModel, EmailStr, Field
+
+from app.models.person import EntityType, KYCStatus, RelationshipTag
+
 
 class PersonBase(BaseModel):
-    entity_type: EntityType = EntityType.individual # <--- NEW FIELD
-    full_name: str
+    entity_type: Optional[EntityType] = EntityType.individual
+    full_name: str = Field(..., min_length=1, max_length=200)
     nickname: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[EmailStr] = None
@@ -16,16 +19,18 @@ class PersonBase(BaseModel):
     notes: Optional[str] = None
     dob: Optional[date] = None
     id_expiry: Optional[date] = None
-    trust_score: int = 50
-    kyc_status: KYCStatus = KYCStatus.pending
+    trust_score: Optional[int] = Field(default=50, ge=0, le=100)
+    kyc_status: Optional[KYCStatus] = KYCStatus.pending
     emergency_contact: Optional[str] = None
+
 
 class PersonCreate(PersonBase):
     pass
 
+
 class PersonUpdate(BaseModel):
-    entity_type: Optional[EntityType] = None # <--- NEW FIELD
-    full_name: Optional[str] = None
+    entity_type: Optional[EntityType] = None
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     nickname: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[EmailStr] = None
@@ -35,9 +40,10 @@ class PersonUpdate(BaseModel):
     notes: Optional[str] = None
     dob: Optional[date] = None
     id_expiry: Optional[date] = None
-    trust_score: Optional[int] = None
+    trust_score: Optional[int] = Field(default=None, ge=0, le=100)
     kyc_status: Optional[KYCStatus] = None
     emergency_contact: Optional[str] = None
+
 
 class PersonResponse(PersonBase):
     id: UUID
@@ -48,6 +54,9 @@ class PersonResponse(PersonBase):
     class Config:
         from_attributes = True
 
+
 class PersonWithStats(PersonResponse):
     total_lent: float = 0.0
     total_borrowed: float = 0.0
+    net_balance: float = 0.0
+    active_loans: int = 0

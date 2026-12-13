@@ -1,0 +1,2276 @@
+============================================================
+CONTINUED — PART 3
+============================================================
+
+
+============================================================
+File: backend/app/services/loan_service.py
+============================================================
+
+import os
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models.attachment import Attachment, AttachmentParent
+from app.models.audit_log import AuditLog
+from app.models.loan import DayCountMethod, Loan, LoanStatus
+from app.models.loan_fee import FeeStatus, LoanFee
+from app.models.payment import Payment, PaymentMethod
+from app.models.person import Person
+from app.schemas.loan import LoanCreate, LoanPrecloseRequest, LoanUpdate
+from app.services.recalculation_service import recalculate_loan_state
+from app.utils.files import safe_resolve_upload
+from app.utils.finance import calculate_emi, calculate_tax, smart_annualize_rate
+
+
+def _compute_emi(principal, interest_rate, interest_period, tenure_months) -> Optional[Decimal]:
+    if not tenure_months or int(tenure_months) <= 0 or interest_rate is None:
+        return None
+    period_str = (
+        interest_period.value
+        if hasattr(interest_period, "value")
+        else str(interest_period or "yearly")
+    )
+    annual_rate = smart_annualize_rate(Decimal(str(interest_rate)), period_str)
+    return calculate_emi(Decimal(str(principal)), annual_rate, int(tenure_months))
+
+
+def get_all(
+    db: Session,
+    direction: Optional[str] = None,
+    status: Optional[List[str] | str] = None,
+    person_id: Optional[UUID] = None,
+    currency: Optional[str] = None,
+) -> List[dict]:
+    query = "SELECT * FROM v_loan_summary WHERE 1=1"
+    params = {}
+    if direction:
+        query += " AND direction = :direction"
+        params["direction"] = direction
+    if status:
+        if isinstance(status, str):
+            statuses = [s.strip() for s in status.split(",") if s.strip()]
+        else:
+            statuses = list(status)
+        if statuses:
+            query += " AND status::text = ANY(:statuses)"
+            params["statuses"] = statuses
+    if person_id:
+        query += " AND person_id = :person_id"
+        params["person_id"] = str(person_id)
+    if currency:
+        query += " AND currency = :currency"
+        params["currency"] = currency
+    query += " ORDER BY due_date ASC NULLS LAST"
+    result = db.execute(text(query), params).mappings().all()
+    return [dict(r) for r in result]
+
+
+def get_by_id(db: Session, loan_id: UUID) -> Optional[Loan]:
+    return db.query(Loan).filter(Loan.id == loan_id).first()
+
+
+def get_summary_by_id(db: Session, loan_id: UUID) -> Optional[dict]:
+    result = (
+        db.execute(
+            text("SELECT * FROM v_loan_summary WHERE id = :id"),
+            {"id": str(loan_id)},
+        )
+        .mappings()
+        .first()
+    )
+    return dict(result) if result else None
+
+
+def create(db: Session, data: LoanCreate) -> Loan:
+    person = db.query(Person).filter(Person.id == data.person_id).first()
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found")
+
+    loan_data = data.model_dump()
+    if loan_data.get("institution_type") == "institutional":
+        loan_data["day_count_method"] = DayCountMethod.bank_30_360
+    else:
+        loan_data["day_count_method"] = DayCountMethod.actual_365
+
+    if loan_data.get("emi_amount") is None:
+        loan_data["emi_amount"] = _compute_emi(
+            loan_data["principal"],
+            loan_data.get("interest_rate"),
+            loan_data.get("interest_period", "yearly"),
+            loan_data.get("tenure_months"),
+        )
+
+    loan = Loan(**loan_data)
+    loan.balance_due = loan.principal
+    db.add(loan)
+    db.flush()
+    recalculate_loan_state(db, str(loan.id), commit=False)
+    db.commit()
+    db.refresh(loan)
+    return loan
+
+
+def update(db: Session, loan_id: UUID, data: LoanUpdate) -> Optional[Loan]:
+    loan = get_by_id(db, loan_id)
+    if not loan:
+        return None
+
+    updates = data.model_dump(exclude_unset=True)
+    if "currency" in updates and updates["currency"] is not None:
+        updates["currency"] = updates["currency"].strip().upper()
+        if updates["currency"] != (loan.currency or "").strip().upper():
+            has_payments = db.query(Payment.id).filter(Payment.loan_id == loan_id).first() is not None
+            has_fees = db.query(LoanFee.id).filter(LoanFee.loan_id == loan_id).first() is not None
+            if has_payments or has_fees:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cannot change loan currency after payments or fees have been recorded",
+                )
+
+    changes = []
+    for field, new_val in updates.items():
+        old_val = getattr(loan, field)
+        if str(old_val) != str(new_val):
+            clean_name = field.replace("_", " ").title()
+            changes.append(f"{clean_name}: {old_val} -> {new_val}")
+        setattr(loan, field, new_val)
+
+    if loan.due_date and loan.due_date < loan.date_issued:
+        raise HTTPException(status_code=422, detail="due_date cannot be earlier than date_issued")
+    if loan.emi_start_date and loan.emi_start_date < loan.date_issued:
+        raise HTTPException(
+            status_code=422, detail="emi_start_date cannot be earlier than date_issued"
+        )
+
+    if "institution_type" in updates and "day_count_method" not in updates:
+        loan.day_count_method = (
+            DayCountMethod.bank_30_360
+            if loan.institution_type == "institutional"
+            else DayCountMethod.actual_365
+        )
+
+    emi_drivers = {"principal", "interest_rate", "interest_period", "tenure_months"}
+    if emi_drivers.intersection(updates.keys()) and "emi_amount" not in updates:
+        loan.emi_amount = _compute_emi(
+            loan.principal, loan.interest_rate, loan.interest_period, loan.tenure_months
+        )
+
+    if changes:
+        db.add(
+            AuditLog(
+                loan_id=loan.id,
+                action="Updated Details",
+                description=" | ".join(changes),
+            )
+        )
+
+    db.flush()
+    recalculate_loan_state(db, str(loan.id), commit=False)
+    db.commit()
+    db.refresh(loan)
+    return loan
+
+
+def delete(db: Session, loan_id: UUID) -> bool:
+    loan = get_by_id(db, loan_id)
+    if not loan:
+        return False
+
+    # Collect attachments on this loan AND on all its payments (#32)
+    payment_ids = [p.id for p in db.query(Payment.id).filter(Payment.loan_id == loan_id).all()]
+    attachments = (
+        db.query(Attachment)
+        .filter(
+            ((Attachment.parent_type == AttachmentParent.loan) & (Attachment.parent_id == loan_id))
+            | (
+                (Attachment.parent_type == AttachmentParent.payment)
+                & (Attachment.parent_id.in_(payment_ids))
+                if payment_ids
+                else False
+            )
+        )
+        .all()
+    )
+
+    paths_to_remove = []
+    for att in attachments:
+        try:
+            paths_to_remove.append(safe_resolve_upload(settings.UPLOAD_DIR, att.file_path))
+        except ValueError:
+            pass
+        db.delete(att)
+
+    db.delete(loan)
+    db.commit()
+
+    # Delete files from disk only after DB commit succeeds
+    for full_path in paths_to_remove:
+        if os.path.exists(full_path):
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+    return True
+
+
+def cancel(db: Session, loan_id: UUID) -> Optional[Loan]:
+    loan = get_by_id(db, loan_id)
+    if not loan:
+        return None
+    if loan.status == LoanStatus.defaulted:
+        raise HTTPException(
+            status_code=422,
+            detail="Cannot cancel a defaulted loan (bad-debt balance must be preserved)",
+        )
+
+    loan.status = LoanStatus.cancelled
+    loan.closed_at = date.today()
+    loan.balance_due = Decimal("0.00")
+    loan.total_interest = Decimal("0.00")
+    db.execute(text("DELETE FROM interest_ledger WHERE loan_id = :id"), {"id": str(loan_id)})
+    db.add(
+        AuditLog(
+            loan_id=loan_id,
+            action="Cancelled",
+            description=f"Loan was manually cancelled. Remaining balance wiped to 0 {loan.currency}.",
+        )
+    )
+    db.commit()
+    db.refresh(loan)
+    return loan
+
+
+def get_overdue(db: Session) -> List[dict]:
+    result = (
+        db.execute(
+            text("SELECT * FROM v_loan_summary WHERE status = 'overdue' ORDER BY days_overdue DESC")
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in result]
+
+
+def get_due_soon(db: Session, days: int = 7) -> List[dict]:
+    result = (
+        db.execute(
+            text(
+                "SELECT * FROM v_loan_summary WHERE days_until_due <= :days AND days_until_due IS NOT NULL ORDER BY days_until_due ASC"
+            ),
+            {"days": days},
+        )
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in result]
+
+
+def write_off(db: Session, loan_id: UUID) -> Optional[Loan]:
+    loan = get_by_id(db, loan_id)
+    if not loan:
+        return None
+    if loan.status in (LoanStatus.settled, LoanStatus.cancelled):
+        raise HTTPException(
+            status_code=422, detail=f"Cannot mark a {loan.status.value} loan as defaulted"
+        )
+
+    loan.status = LoanStatus.defaulted
+    loan.closed_at = date.today()
+    db.flush()
+    recalculate_loan_state(db, str(loan_id), commit=False)
+    db.add(
+        AuditLog(
+            loan_id=loan_id,
+            action="Defaulted / Bad Debt",
+            description="Loan explicitly marked as Defaulted. Remaining balance frozen as an unrecoverable loss.",
+        )
+    )
+    db.commit()
+    db.refresh(loan)
+    return loan
+
+
+def _validate_preclose_eligibility(
+    db: Session,
+    loan: Loan,
+    settlement_date: date,
+    allow_future: bool = False,
+):
+    if loan.status in (LoanStatus.settled, LoanStatus.cancelled, LoanStatus.defaulted):
+        raise HTTPException(status_code=422, detail=f"Cannot pre-close a {loan.status.value} loan")
+    if settlement_date < loan.date_issued:
+        raise HTTPException(status_code=422, detail="settlement_date cannot be before date_issued")
+    if not allow_future and settlement_date > date.today():
+        raise HTTPException(
+            status_code=422,
+            detail=f"settlement_date ({settlement_date}) cannot be in the future",
+        )
+    last_pay = db.execute(
+        text("SELECT MAX(payment_date) FROM payments WHERE loan_id = :id"),
+        {"id": str(loan.id)},
+    ).scalar()
+    if last_pay and settlement_date < last_pay:
+        raise HTTPException(
+            status_code=422,
+            detail=f"settlement_date ({settlement_date}) cannot be before the last recorded payment ({last_pay})",
+        )
+
+
+def get_preclose_quote(
+    db: Session,
+    loan_id: UUID,
+    settlement_date: date,
+    penalty: Decimal = Decimal("0.00"),
+    tax_rate: Decimal = Decimal("0.00"),
+) -> dict:
+    loan = get_by_id(db, loan_id)
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    _validate_preclose_eligibility(db, loan, settlement_date, allow_future=True)
+
+    # Evaluate exact balance as of settlement_date inside a rolled-back savepoint
+    sp = db.begin_nested()
+    try:
+        recalculate_loan_state(db, str(loan_id), commit=False, as_of=settlement_date)
+        row = (
+            db.execute(
+                text("SELECT balance_due, total_interest FROM loans WHERE id = :id"),
+                {"id": str(loan_id)},
+            )
+            .mappings()
+            .first()
+        )
+        balance_as_of = Decimal(str(row["balance_due"]))
+        interest_as_of = Decimal(str(row["total_interest"]))
+    finally:
+        sp.rollback()
+
+    penalty_tax = calculate_tax(penalty, tax_rate)
+    final_payoff = (balance_as_of + penalty + penalty_tax).quantize(Decimal("0.01"))
+    return {
+        "settlement_date": settlement_date.isoformat(),
+        "currency": loan.currency,
+        "balance_as_of": str(balance_as_of),
+        "interest_as_of": str(interest_as_of),
+        "penalty": str(penalty),
+        "penalty_tax": str(penalty_tax),
+        "final_payoff": str(final_payoff),
+    }
+
+
+def preclose(db: Session, loan_id: UUID, data: LoanPrecloseRequest) -> dict:
+    loan = get_by_id(db, loan_id)
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    _validate_preclose_eligibility(db, loan, data.settlement_date, allow_future=False)
+
+    try:
+        pay_method = PaymentMethod(data.method)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Invalid payment method: {data.method}")
+
+    # 1. Add foreclosure fee dated on settlement_date (if any)
+    if data.penalty > Decimal("0"):
+        fee_ts = datetime.combine(data.settlement_date, time(12, 0), tzinfo=timezone.utc)
+        fee_tax = calculate_tax(data.penalty, data.tax_rate)
+        db.add(
+            LoanFee(
+                loan_id=loan_id,
+                fee_name="Foreclosure / Pre-Closure Charge",
+                amount=data.penalty,
+                tax_rate=data.tax_rate,
+                tax_amount=fee_tax,
+                status=FeeStatus.pending,
+                created_at=fee_ts,
+            )
+        )
+        db.flush()
+
+    # 2. Compute exact payoff balance as of settlement_date (incl. penalty + GST)
+    recalculate_loan_state(db, str(loan_id), commit=False, as_of=data.settlement_date)
+    payoff_amount = Decimal(
+        str(
+            db.execute(
+                text("SELECT balance_due FROM loans WHERE id = :id"), {"id": str(loan_id)}
+            ).scalar()
+        )
+    )
+
+    # 3. Record full settlement payment & audit entry in the same transaction
+    if payoff_amount > Decimal("0"):
+        db.add(
+            Payment(
+                loan_id=loan_id,
+                amount=payoff_amount,
+                payment_date=data.settlement_date,
+                method=pay_method,
+                reference=data.reference,
+                notes=data.notes or "Full Settlement & Pre-Closure",
+            )
+        )
+        db.add(
+            AuditLog(
+                loan_id=loan_id,
+                action="Pre-Closed",
+                description=f"Loan pre-closed on {data.settlement_date} with full payoff of {payoff_amount} {loan.currency}.",
+            )
+        )
+        db.flush()
+
+    # 4. Final recalculation marks foreclosure fee PAID and loan SETTLED
+    recalculate_loan_state(db, str(loan_id), commit=False, as_of=data.settlement_date)
+    db.commit()
+
+    return get_summary_by_id(db, loan_id)
+
+
+============================================================
+File: backend/app/services/payment_service.py
+============================================================
+
+from datetime import date
+from decimal import Decimal
+import os
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models.attachment import Attachment, AttachmentParent
+from app.models.audit_log import AuditLog
+from app.models.loan import Loan, LoanStatus
+from app.models.payment import Payment
+from app.schemas.payment import PaymentCreate, PaymentUpdate
+from app.services.recalculation_service import recalculate_loan_state
+from app.utils.files import safe_resolve_upload
+
+
+def get_by_loan(db: Session, loan_id: UUID) -> List[Payment]:
+    return (
+        db.query(Payment)
+        .filter(Payment.loan_id == loan_id)
+        .order_by(Payment.payment_date.desc(), Payment.created_at.desc())
+        .all()
+    )
+
+
+def get_by_id(db: Session, payment_id: UUID) -> Optional[Payment]:
+    return db.query(Payment).filter(Payment.id == payment_id).first()
+
+
+def create(db: Session, data: PaymentCreate) -> Payment:
+    loan = db.query(Loan).filter(Loan.id == data.loan_id).first()
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    if loan.status in (LoanStatus.cancelled, LoanStatus.defaulted, LoanStatus.settled):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot add a payment to a {loan.status.value} loan",
+        )
+    if data.payment_date < loan.date_issued:
+        raise HTTPException(
+            status_code=422,
+            detail=f"payment_date ({data.payment_date}) cannot be before loan date_issued ({loan.date_issued})",
+        )
+    if data.payment_date > date.today():
+        raise HTTPException(
+            status_code=422,
+            detail=f"payment_date ({data.payment_date}) cannot be in the future",
+        )
+
+    payment = Payment(**data.model_dump())
+    db.add(payment)
+    db.add(
+        AuditLog(
+            loan_id=payment.loan_id,
+            action="payment_added",
+            description=f"Payment of {payment.amount} recorded via {payment.method.value} on {payment.payment_date}",
+        )
+    )
+    db.flush()
+    recalculate_loan_state(db, str(payment.loan_id), commit=False)
+    db.commit()
+    db.refresh(payment)
+    return payment
+
+
+def update(db: Session, payment_id: UUID, data: PaymentUpdate) -> Optional[Payment]:
+    payment = get_by_id(db, payment_id)
+    if not payment:
+        return None
+
+    loan = db.query(Loan).filter(Loan.id == payment.loan_id).first()
+    if loan and loan.status in (LoanStatus.cancelled, LoanStatus.defaulted):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot edit payments on a {loan.status.value} loan",
+        )
+
+    changes = []
+    for field, new_val in data.model_dump(exclude_unset=True).items():
+        old_val = getattr(payment, field)
+        if str(old_val) != str(new_val):
+            clean_name = field.replace("_", " ").title()
+            changes.append(f"{clean_name}: {old_val} -> {new_val}")
+        setattr(payment, field, new_val)
+
+    if loan and payment.payment_date < loan.date_issued:
+        raise HTTPException(
+            status_code=422,
+            detail=f"payment_date ({payment.payment_date}) cannot be before loan date_issued ({loan.date_issued})",
+        )
+    if payment.payment_date > date.today():
+        raise HTTPException(
+            status_code=422,
+            detail=f"payment_date ({payment.payment_date}) cannot be in the future",
+        )
+
+    if payment.is_manual:
+        prin = Decimal(str(payment.principal_component or 0))
+        intr = Decimal(str(payment.interest_component or 0))
+        fees = Decimal(str(payment.fee_component or 0))
+        tax = Decimal(str(payment.tax_amount or 0))
+        amt = Decimal(str(payment.amount))
+        if abs((prin + intr + fees + tax) - amt) > Decimal("0.01"):
+            raise HTTPException(
+                status_code=422,
+                detail="Manual components (principal + interest + fees + tax) must equal payment amount",
+            )
+
+    if changes:
+        db.add(
+            AuditLog(
+                loan_id=payment.loan_id,
+                action="Payment Edited",
+                description=" | ".join(changes),
+            )
+        )
+
+    db.flush()
+    recalculate_loan_state(db, str(payment.loan_id), commit=False)
+    db.commit()
+    db.refresh(payment)
+    return payment
+
+
+def delete(db: Session, payment_id: UUID) -> bool:
+    payment = get_by_id(db, payment_id)
+    if not payment:
+        return False
+
+    loan = db.query(Loan).filter(Loan.id == payment.loan_id).first()
+    if loan and loan.status in (LoanStatus.cancelled, LoanStatus.defaulted):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot delete payments on a {loan.status.value} loan",
+        )
+
+    # Collect attachments linked to this payment (#80)
+    attachments = (
+        db.query(Attachment)
+        .filter(
+            Attachment.parent_type == AttachmentParent.payment,
+            Attachment.parent_id == payment_id,
+        )
+        .all()
+    )
+    paths_to_remove = []
+    for att in attachments:
+        try:
+            paths_to_remove.append(safe_resolve_upload(settings.UPLOAD_DIR, att.file_path))
+        except ValueError:
+            pass
+        db.delete(att)
+
+    loan_id_str = str(payment.loan_id)
+    db.add(
+        AuditLog(
+            loan_id=payment.loan_id,
+            action="Payment Deleted",
+            description=f"Deleted a payment of {payment.amount} (Originally recorded on: {payment.payment_date})",
+        )
+    )
+    db.delete(payment)
+    db.flush()
+    recalculate_loan_state(db, loan_id_str, commit=False)
+    db.commit()
+
+    # Unlink files only after DB commit succeeds
+    for full_path in paths_to_remove:
+        if os.path.exists(full_path):
+            try:
+                os.remove(full_path)
+            except OSError:
+                pass
+    return True
+
+
+============================================================
+File: backend/app/services/person_service.py
+============================================================
+
+from typing import List, Optional
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from app.models.loan import Loan, LoanDirection, LoanStatus
+from app.models.person import Person
+from app.schemas.person import PersonCreate, PersonResponse, PersonUpdate
+
+
+def get_all(db: Session, include_archived: bool = False) -> List[Person]:
+    q = db.query(Person)
+    if not include_archived:
+        q = q.filter(Person.is_archived == False)
+    return q.order_by(Person.full_name).all()
+
+
+def get_by_id(db: Session, person_id: UUID) -> Optional[Person]:
+    return db.query(Person).filter(Person.id == person_id).first()
+
+
+def create(db: Session, data: PersonCreate) -> Person:
+    person = Person(**data.model_dump())
+    db.add(person)
+    db.commit()
+    db.refresh(person)
+    return person
+
+
+def update(db: Session, person_id: UUID, data: PersonUpdate) -> Optional[Person]:
+    person = get_by_id(db, person_id)
+    if not person:
+        return None
+    for field, value in data.model_dump(exclude_unset=True).items():
+        setattr(person, field, value)
+    db.commit()
+    db.refresh(person)
+    return person
+
+
+def delete(db: Session, person_id: UUID) -> bool:
+    person = get_by_id(db, person_id)
+    if not person:
+        return False
+    loan_count = db.query(Loan).filter(Loan.person_id == person_id).count()
+    if loan_count > 0:
+        person.is_archived = True
+        db.commit()
+    else:
+        db.delete(person)
+        db.commit()
+    return True
+
+
+def get_with_stats(db: Session, person_id: UUID) -> Optional[dict]:
+    person = get_by_id(db, person_id)
+    if not person:
+        return None
+    loans = db.query(Loan).filter(Loan.person_id == person_id).all()
+    total_lent = sum(l.principal for l in loans if l.direction == LoanDirection.lent)
+    total_borrowed = sum(l.principal for l in loans if l.direction == LoanDirection.borrowed)
+    active_loans = sum(
+        1
+        for l in loans
+        if l.status not in (LoanStatus.settled, LoanStatus.cancelled, LoanStatus.defaulted)
+    )
+    net_balance = total_lent - total_borrowed
+
+    data = PersonResponse.model_validate(person).model_dump()
+    data.update({
+        "total_lent": float(total_lent),
+        "total_borrowed": float(total_borrowed),
+        "net_balance": float(net_balance),
+        "active_loans": active_loans,
+    })
+    return data
+
+
+============================================================
+File: backend/app/services/recalculation_service.py
+============================================================
+
+import calendar
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Optional
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.utils.finance import (
+    add_months,
+    calculate_pro_rata_interest,
+    calculate_tax,
+    get_30_360_days,
+    smart_annualize_rate,
+)
+
+
+def _get_next_month_start(current_date: date) -> date:
+    _, last_day = calendar.monthrange(current_date.year, current_date.month)
+    return date(current_date.year, current_date.month, last_day) + timedelta(days=1)
+
+
+def _next_compound_boundary(current_date: date, period: str) -> date:
+    """
+    Calendar-aligned compounding boundaries (#74):
+    - daily: next calendar day
+    - weekly: next Monday
+    - monthly: 1st of next calendar month
+    - yearly: January 1st of next calendar year
+    Convention is intentionally calendar-aligned (matching standard bank
+    month-end / year-end posting) rather than loan-anniversary based.
+    """
+    if period == "daily":
+        return current_date + timedelta(days=1)
+    if period == "weekly":
+        days_to_next_week = 7 - current_date.weekday()
+        return current_date + timedelta(days=days_to_next_week)
+    if period == "yearly":
+        return date(current_date.year + 1, 1, 1)
+    return _get_next_month_start(current_date)
+
+
+def _to_event_date(val, fallback: date) -> date:
+    if val is None:
+        return fallback
+    if isinstance(val, datetime):
+        return val.date()
+    return val
+
+
+def _normalize_ts(val) -> datetime:
+    if isinstance(val, datetime):
+        return val if val.tzinfo is not None else val.replace(tzinfo=timezone.utc)
+    return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def recalculate_loan_state(
+    db: Session,
+    loan_id: str,
+    commit: bool = True,
+    as_of: Optional[date] = None,
+):
+    # 1. Lock the loan row to prevent API vs worker race conditions (#31)
+    loan = (
+        db.execute(
+            text("SELECT * FROM loans WHERE id = :id FOR UPDATE"),
+            {"id": str(loan_id)},
+        )
+        .mappings()
+        .first()
+    )
+    if not loan:
+        return
+
+    # Cancelled loans remain manually wiped at 0
+    if loan["status"] == "cancelled":
+        db.execute(text("DELETE FROM interest_ledger WHERE loan_id = :id"), {"id": str(loan_id)})
+        db.execute(
+            text(
+                "UPDATE loans SET total_interest = 0, balance_due = 0, updated_at = NOW() WHERE id = :id"
+            ),
+            {"id": str(loan_id)},
+        )
+        if commit:
+            db.commit()
+        return
+
+    # Clear old ledger inside the row lock
+    db.execute(text("DELETE FROM interest_ledger WHERE loan_id = :id"), {"id": str(loan_id)})
+
+    payments = (
+        db.execute(
+            text(
+                "SELECT * FROM payments WHERE loan_id = :id ORDER BY payment_date ASC, created_at ASC"
+            ),
+            {"id": str(loan_id)},
+        )
+        .mappings()
+        .all()
+    )
+
+    fees = (
+        db.execute(
+            text(
+                "SELECT * FROM loan_fees WHERE loan_id = :id AND status != 'waived' ORDER BY created_at ASC"
+            ),
+            {"id": str(loan_id)},
+        )
+        .mappings()
+        .all()
+    )
+
+    principal_balance = Decimal(str(loan["principal"]))
+    entered_rate = Decimal(str(loan["interest_rate"]))
+    interest_period = str(loan["interest_period"] or "yearly")
+    interest_type = str(loan.get("interest_type") or "simple")
+
+    # Use the stored day_count_method column (#25)
+    day_count_method = str(loan.get("day_count_method") or "actual_365")
+    use_360 = day_count_method == "bank_30_360"
+
+    is_defaulted = loan["status"] == "defaulted"
+    today = as_of or date.today()
+    # Freeze accrual at closed_at for defaulted loans (#19)
+    if is_defaulted:
+        target_date = loan.get("closed_at") or today
+    else:
+        target_date = today
+
+    total_interest_accrued = Decimal("0.00")
+    total_paid = Decimal("0.00")  # Strictly SUM(payment.amount) (#17)
+
+    # Separate compounded vs in-period unpaid interest so compounding only happens at period boundaries (#30)
+    compounded_interest = Decimal("0.00")
+    pending_period_interest = Decimal("0.00")
+
+    def total_unpaid_interest() -> Decimal:
+        return compounded_interest + pending_period_interest
+
+    def reduce_unpaid_interest(amount: Decimal) -> Decimal:
+        nonlocal compounded_interest, pending_period_interest
+        rem = amount
+        if rem >= compounded_interest:
+            rem -= compounded_interest
+            compounded_interest = Decimal("0.00")
+        else:
+            compounded_interest -= rem
+            return amount
+
+        if rem >= pending_period_interest:
+            cleared_pending = pending_period_interest
+            pending_period_interest = Decimal("0.00")
+            return amount - (rem - cleared_pending)
+        else:
+            pending_period_interest -= rem
+            return amount
+
+    def accrue_between(start_d: date, end_d: date, current_principal: Decimal):
+        nonlocal total_interest_accrued, compounded_interest, pending_period_interest
+
+        if end_d <= start_d or entered_rate <= 0 or current_principal <= 0:
+            return
+
+        curr = start_d
+        annual_rate = smart_annualize_rate(entered_rate, interest_period)
+        divisor = Decimal("360") if use_360 else Decimal("365")
+
+        while curr < end_d:
+            next_month = _get_next_month_start(curr)
+            next_comp = (
+                _next_compound_boundary(curr, interest_period)
+                if interest_type == "compound"
+                else next_month
+            )
+
+            if interest_type == "compound" and interest_period == "daily":
+                # Keep monthly rows in interest_ledger while applying exact daily compounding
+                chunk_end = min(next_month, end_d)
+                days_in_chunk = (
+                    get_30_360_days(curr, chunk_end)
+                    if use_360
+                    else (chunk_end - curr).days
+                )
+                if days_in_chunk > 0:
+                    base = current_principal + compounded_interest
+                    daily_rate = (annual_rate / Decimal("100")) / divisor
+                    chunk_int = (
+                        base * ((Decimal("1") + daily_rate) ** days_in_chunk - Decimal("1"))
+                    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+                    if chunk_int > 0:
+                        db.execute(
+                            text("""
+                                INSERT INTO interest_ledger (
+                                    loan_id, period_start, period_end,
+                                    opening_balance, interest_accrued, closing_balance,
+                                    calc_type, rate_applied
+                                ) VALUES (
+                                    :lid, :start, :end, :open_bal, :interest, :close_bal, :calc, :rate
+                                )
+                            """),
+                            {
+                                "lid": str(loan_id),
+                                "start": curr,
+                                "end": chunk_end - timedelta(days=1),
+                                "open_bal": float(base),
+                                "interest": float(chunk_int),
+                                "close_bal": float(base + chunk_int),
+                                "calc": interest_type,
+                                "rate": float(entered_rate),
+                            },
+                        )
+                        compounded_interest += chunk_int
+                        total_interest_accrued += chunk_int
+                curr = chunk_end
+                continue
+
+            chunk_end = min(next_month, next_comp, end_d)
+            days_in_chunk = (
+                get_30_360_days(curr, chunk_end)
+                if use_360
+                else (chunk_end - curr).days
+            )
+
+            if days_in_chunk > 0:
+                base = (
+                    current_principal + compounded_interest
+                    if interest_type == "compound"
+                    else current_principal
+                )
+                chunk_int = calculate_pro_rata_interest(
+                    principal=base,
+                    entered_rate=entered_rate,
+                    days=days_in_chunk,
+                    period=interest_period,
+                    use_360=use_360,
+                )
+
+                if chunk_int > 0:
+                    db.execute(
+                        text("""
+                            INSERT INTO interest_ledger (
+                                loan_id, period_start, period_end,
+                                opening_balance, interest_accrued, closing_balance,
+                                calc_type, rate_applied
+                            ) VALUES (
+                                :lid, :start, :end, :open_bal, :interest, :close_bal, :calc, :rate
+                            )
+                        """),
+                        {
+                            "lid": str(loan_id),
+                            "start": curr,
+                            "end": chunk_end - timedelta(days=1),
+                            "open_bal": float(base),
+                            "interest": float(chunk_int),
+                            "close_bal": float(base + chunk_int),
+                            "calc": interest_type,
+                            "rate": float(entered_rate),
+                        },
+                    )
+                    pending_period_interest += chunk_int
+                    total_interest_accrued += chunk_int
+
+            # Capitalize ONLY when crossing an actual compounding period boundary (#30)
+            if interest_type == "compound" and chunk_end == next_comp:
+                compounded_interest += pending_period_interest
+                pending_period_interest = Decimal("0.00")
+
+            curr = chunk_end
+
+    # Build unified chronological event stream: dated fees (priority 0) before same-day payments (priority 1) (#16)
+    events = []
+    min_ts = datetime.min.replace(tzinfo=timezone.utc)
+
+    for f in fees:
+        f_date = _to_event_date(f.get("created_at"), loan["date_issued"])
+        ts = f.get("created_at") or min_ts
+        events.append((f_date, 0, ts, "fee", f))
+
+    for p in payments:
+        p_date = p["payment_date"]
+        ts = p.get("created_at") or min_ts
+        events.append((p_date, 1, ts, "payment", p))
+
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
+
+    last_event_date = loan["date_issued"]
+    open_fees = []  # FIFO list of {"row": f, "tax": Decimal, "remaining": Decimal}
+
+    for ev_date, _, _, ev_type, row in events:
+        # Cap accrual at target_date defensively (#19, #76)
+        accrue_until = min(ev_date, target_date)
+        if accrue_until > last_event_date:
+            accrue_between(last_event_date, accrue_until, principal_balance)
+            last_event_date = accrue_until
+
+        if ev_type == "fee":
+            fee_amt = Decimal(str(row["amount"]))
+            fee_tax_rate = Decimal(str(row.get("tax_rate") or 0))
+            fee_tax = calculate_tax(fee_amt, fee_tax_rate)
+            open_fees.append({
+                "row": row,
+                "tax": fee_tax,
+                "remaining": fee_amt + fee_tax,
+            })
+        else:
+            payment = row
+            cash_paid = Decimal(str(payment["amount"]))
+            total_paid += cash_paid
+
+            if payment.get("is_manual", False):
+                # Manual / Bank statement split (#18)
+                manual_prin = Decimal(str(payment.get("principal_component") or 0))
+                manual_int = Decimal(str(payment.get("interest_component") or 0))
+                manual_fee = Decimal(str(payment.get("fee_component") or 0))
+
+                # Apply manual fee_component against pending fees (FIFO)
+                fee_left = manual_fee
+                for fee_item in open_fees:
+                    if fee_left <= 0:
+                        break
+                    if fee_item["remaining"] <= 0:
+                        continue
+                    if fee_left >= fee_item["remaining"]:
+                        fee_left -= fee_item["remaining"]
+                        fee_item["remaining"] = Decimal("0.00")
+                    else:
+                        fee_item["remaining"] -= fee_left
+                        fee_left = Decimal("0.00")
+
+                principal_balance -= manual_prin
+                available_int = total_unpaid_interest()
+                if manual_int > available_int:
+                    # Bank charged more interest than model accrued; recognize the variance instead of discarding it
+                    total_interest_accrued += (manual_int - available_int)
+                    compounded_interest = Decimal("0.00")
+                    pending_period_interest = Decimal("0.00")
+                else:
+                    reduce_unpaid_interest(manual_int)
+            else:
+                # Automatic waterfall: Fees (FIFO) -> Interest -> Principal (#16, #17)
+                cash_left = cash_paid
+                pay_tax_rate = Decimal(str(payment.get("tax_rate") or 0))
+
+                fees_cleared = Decimal("0.00")
+                for fee_item in open_fees:
+                    if cash_left <= 0:
+                        break
+                    if fee_item["remaining"] <= 0:
+                        continue
+                    if cash_left >= fee_item["remaining"]:
+                        fees_cleared += fee_item["remaining"]
+                        cash_left -= fee_item["remaining"]
+                        fee_item["remaining"] = Decimal("0.00")
+                    else:
+                        fees_cleared += cash_left
+                        fee_item["remaining"] -= cash_left
+                        cash_left = Decimal("0.00")
+
+                avail_int = total_unpaid_interest()
+                if cash_left >= avail_int:
+                    interest_cleared = avail_int
+                    reduce_unpaid_interest(avail_int)
+                    cash_left -= avail_int
+                else:
+                    interest_cleared = cash_left
+                    reduce_unpaid_interest(cash_left)
+                    cash_left = Decimal("0.00")
+
+                # Compute & persist TDS on cleared interest (#17)
+                tax_amount = calculate_tax(interest_cleared, pay_tax_rate)
+                cash_left += tax_amount
+
+                principal_cleared = cash_left if cash_left > 0 else Decimal("0.00")
+                if principal_cleared > 0:
+                    principal_balance -= principal_cleared
+
+                # Only write back if components actually changed
+                old_int = Decimal(str(payment.get("interest_component") or 0))
+                old_prin = Decimal(str(payment.get("principal_component") or 0))
+                old_fee = Decimal(str(payment.get("fee_component") or 0))
+                old_tax = Decimal(str(payment.get("tax_amount") or 0))
+                if (
+                    old_int != interest_cleared
+                    or old_prin != principal_cleared
+                    or old_fee != fees_cleared
+                    or old_tax != tax_amount
+                ):
+                    db.execute(
+                        text("""
+                            UPDATE payments
+                            SET interest_component = :int_comp,
+                                principal_component = :prin_comp,
+                                fee_component = :fee_comp,
+                                tax_amount = :tax_amt
+                            WHERE id = :pid
+                        """),
+                        {
+                            "int_comp": float(interest_cleared),
+                            "prin_comp": float(principal_cleared),
+                            "fee_comp": float(fees_cleared),
+                            "tax_amt": float(tax_amount),
+                            "pid": str(payment["id"]),
+                        },
+                    )
+
+    # Persist fee status (paid/pending) and stored tax_amount (#16, #17)
+    unpaid_fees = Decimal("0.00")
+    for fee_item in open_fees:
+        f_row = fee_item["row"]
+        new_fee_status = "paid" if fee_item["remaining"] <= Decimal("0.00") else "pending"
+        unpaid_fees += max(Decimal("0.00"), fee_item["remaining"])
+
+        old_fee_tax = Decimal(str(f_row.get("tax_amount") or 0))
+        if f_row["status"] != new_fee_status or old_fee_tax != fee_item["tax"]:
+            db.execute(
+                text("UPDATE loan_fees SET status = :st, tax_amount = :tx WHERE id = :fid"),
+                {
+                    "st": new_fee_status,
+                    "tx": float(fee_item["tax"]),
+                    "fid": str(f_row["id"]),
+                },
+            )
+
+    # Final interest accrual up to target_date (today or closed_at)
+    if target_date > last_event_date:
+        accrue_between(last_event_date, target_date, principal_balance)
+
+    balance_due = principal_balance + total_unpaid_interest() + unpaid_fees
+
+    # Compute status dynamically — settled is NEVER sticky (#11), overdue IS set (#12)
+    if is_defaulted:
+        new_status = "defaulted"
+        balance_due = max(Decimal("0.00"), balance_due)
+    elif balance_due <= Decimal("0.00"):
+        new_status = "settled"
+        balance_due = Decimal("0.00")
+    else:
+        is_overdue = False
+        if loan.get("due_date") and loan["due_date"] < today:
+            is_overdue = True
+        elif (
+            loan.get("emi_start_date")
+            and loan.get("tenure_months")
+            and loan.get("emi_amount")
+        ):
+            past_emis = sum(
+                1
+                for i in range(int(loan["tenure_months"]))
+                if add_months(loan["emi_start_date"], i) < today
+            )
+            if past_emis > 0 and total_paid < Decimal(str(loan["emi_amount"])) * past_emis:
+                is_overdue = True
+
+        if is_overdue:
+            new_status = "overdue"
+        elif total_paid > Decimal("0.00"):
+            new_status = "partial"
+        else:
+            new_status = "active"
+
+    db.execute(
+        text("""
+            UPDATE loans
+            SET total_paid = :paid,
+                total_interest = :interest,
+                balance_due = :balance,
+                status = :status,
+                updated_at = NOW()
+            WHERE id = :id
+        """),
+        {
+            "paid": float(total_paid),
+            "interest": float(total_interest_accrued),
+            "balance": float(balance_due),
+            "status": new_status,
+            "id": str(loan_id),
+        },
+    )
+
+    if new_status != "overdue":
+        db.execute(
+            text("""
+                UPDATE alerts
+                SET is_dismissed = TRUE, dismissed_at = NOW()
+                WHERE loan_id = :id AND alert_type = 'overdue' AND is_dismissed = FALSE
+            """),
+            {"id": str(loan_id)},
+        )
+
+    if loan["status"] == "settled" and new_status != "settled":
+        # Loan was reopened (e.g., settlement payment deleted): dismiss stale settled notice
+        db.execute(
+            text("""
+                UPDATE alerts
+                SET is_dismissed = TRUE, dismissed_at = NOW()
+                WHERE loan_id = :id
+                  AND alert_type = 'partial_reminder'
+                  AND message LIKE 'LOAN SETTLED:%'
+                  AND is_dismissed = FALSE
+            """),
+            {"id": str(loan_id)},
+        )
+
+    if loan["status"] != "settled" and new_status == "settled":
+        db.execute(
+            text("""
+                UPDATE alerts
+                SET is_dismissed = TRUE, dismissed_at = NOW()
+                WHERE loan_id = :id
+                  AND alert_type IN ('overdue', 'due_soon', 'partial_reminder')
+                  AND is_dismissed = FALSE
+            """),
+            {"id": str(loan_id)},
+        )
+        db.execute(
+            text("""
+                INSERT INTO alerts (loan_id, alert_type, trigger_date, message)
+                VALUES (:id, 'partial_reminder', :dt, :msg)
+                ON CONFLICT (loan_id, alert_type, trigger_date)
+                DO UPDATE SET message = EXCLUDED.message, is_dismissed = FALSE, dismissed_at = NULL
+            """),
+            {
+                "id": str(loan_id),
+                "dt": today,
+                "msg": f"LOAN SETTLED: Balance cleared on {today.strftime('%b %d, %Y')}",
+            },
+        )
+
+    if commit:
+        db.commit()
+
+
+def simulate_loan_as_of(
+    loan: dict,
+    payments: list[dict],
+    fees: list[dict],
+    as_of: date,
+) -> dict:
+    """
+    Pure read-only replay of a loan's state as of `as_of` (no DB writes or locks).
+    Uses the same accrual, compounding, fee waterfall, and status rules as
+    recalculate_loan_state() so historical Dashboard snapshots stay exact (#21).
+    """
+    date_issued = loan["date_issued"]
+    effective_closed_at = loan.get("closed_at") or _to_event_date(
+        loan.get("updated_at"), date_issued
+    )
+
+    if loan["status"] == "cancelled" and effective_closed_at <= as_of:
+        return {
+            "id": loan["id"],
+            "direction": loan["direction"],
+            "status": "cancelled",
+            "currency": str(loan["currency"]).strip(),
+            "principal": Decimal(str(loan["principal"])),
+            "emi_amount": Decimal(str(loan["emi_amount"])) if loan.get("emi_amount") is not None else None,
+            "total_paid": Decimal("0.00"),
+            "total_interest": Decimal("0.00"),
+            "balance_due": Decimal("0.00"),
+            "date_issued": date_issued,
+            "due_date": loan.get("due_date"),
+            "days_overdue": None,
+            "days_until_due": None,
+            "person_name": loan.get("person_name"),
+        }
+
+    is_defaulted = loan["status"] == "defaulted" and effective_closed_at <= as_of
+    target_date = effective_closed_at if is_defaulted else as_of
+
+    principal_balance = Decimal(str(loan["principal"]))
+    entered_rate = Decimal(str(loan["interest_rate"]))
+    interest_period = str(loan["interest_period"] or "yearly")
+    interest_type = str(loan.get("interest_type") or "simple")
+    use_360 = str(loan.get("day_count_method") or "actual_365") == "bank_30_360"
+
+    total_interest_accrued = Decimal("0.00")
+    total_paid = Decimal("0.00")
+    compounded_interest = Decimal("0.00")
+    pending_period_interest = Decimal("0.00")
+
+    def total_unpaid_interest() -> Decimal:
+        return compounded_interest + pending_period_interest
+
+    def reduce_unpaid_interest(amount: Decimal) -> None:
+        nonlocal compounded_interest, pending_period_interest
+        rem = amount
+        if rem >= compounded_interest:
+            rem -= compounded_interest
+            compounded_interest = Decimal("0.00")
+        else:
+            compounded_interest -= rem
+            return
+        if rem >= pending_period_interest:
+            pending_period_interest = Decimal("0.00")
+        else:
+            pending_period_interest -= rem
+
+    def accrue_between(start_d: date, end_d: date, current_principal: Decimal):
+        nonlocal total_interest_accrued, compounded_interest, pending_period_interest
+        if end_d <= start_d or entered_rate <= 0 or current_principal <= 0:
+            return
+
+        curr = start_d
+        annual_rate = smart_annualize_rate(entered_rate, interest_period)
+        divisor = Decimal("360") if use_360 else Decimal("365")
+
+        while curr < end_d:
+            next_month = _get_next_month_start(curr)
+            next_comp = (
+                _next_compound_boundary(curr, interest_period)
+                if interest_type == "compound"
+                else next_month
+            )
+
+            if interest_type == "compound" and interest_period == "daily":
+                chunk_end = min(next_month, end_d)
+                days_in_chunk = (
+                    get_30_360_days(curr, chunk_end) if use_360 else (chunk_end - curr).days
+                )
+                if days_in_chunk > 0:
+                    base = current_principal + compounded_interest
+                    daily_rate = (annual_rate / Decimal("100")) / divisor
+                    chunk_int = (
+                        base * ((Decimal("1") + daily_rate) ** days_in_chunk - Decimal("1"))
+                    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    if chunk_int > 0:
+                        compounded_interest += chunk_int
+                        total_interest_accrued += chunk_int
+                curr = chunk_end
+                continue
+
+            chunk_end = min(next_month, next_comp, end_d)
+            days_in_chunk = (
+                get_30_360_days(curr, chunk_end) if use_360 else (chunk_end - curr).days
+            )
+            if days_in_chunk > 0:
+                base = (
+                    current_principal + compounded_interest
+                    if interest_type == "compound"
+                    else current_principal
+                )
+                chunk_int = calculate_pro_rata_interest(
+                    principal=base,
+                    entered_rate=entered_rate,
+                    days=days_in_chunk,
+                    period=interest_period,
+                    use_360=use_360,
+                )
+                if chunk_int > 0:
+                    pending_period_interest += chunk_int
+                    total_interest_accrued += chunk_int
+
+            if interest_type == "compound" and chunk_end == next_comp:
+                compounded_interest += pending_period_interest
+                pending_period_interest = Decimal("0.00")
+
+            curr = chunk_end
+
+    events = []
+    for f in fees:
+        f_date = _to_event_date(f.get("created_at"), date_issued)
+        if f_date <= as_of:
+            events.append((f_date, 0, _normalize_ts(f.get("created_at")), "fee", f))
+
+    for p in payments:
+        p_date = p["payment_date"]
+        if p_date <= as_of:
+            events.append((p_date, 1, _normalize_ts(p.get("created_at")), "payment", p))
+
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
+
+    last_event_date = date_issued
+    open_fees = []
+
+    for ev_date, _, _, ev_type, row in events:
+        accrue_until = min(ev_date, target_date)
+        if accrue_until > last_event_date:
+            accrue_between(last_event_date, accrue_until, principal_balance)
+            last_event_date = accrue_until
+
+        if ev_type == "fee":
+            fee_amt = Decimal(str(row["amount"]))
+            fee_tax = calculate_tax(fee_amt, Decimal(str(row.get("tax_rate") or 0)))
+            open_fees.append({"remaining": fee_amt + fee_tax})
+        else:
+            cash_paid = Decimal(str(row["amount"]))
+            total_paid += cash_paid
+
+            if row.get("is_manual", False):
+                manual_prin = Decimal(str(row.get("principal_component") or 0))
+                manual_int = Decimal(str(row.get("interest_component") or 0))
+                fee_left = Decimal(str(row.get("fee_component") or 0))
+
+                for fee_item in open_fees:
+                    if fee_left <= 0:
+                        break
+                    if fee_item["remaining"] <= 0:
+                        continue
+                    if fee_left >= fee_item["remaining"]:
+                        fee_left -= fee_item["remaining"]
+                        fee_item["remaining"] = Decimal("0.00")
+                    else:
+                        fee_item["remaining"] -= fee_left
+                        fee_left = Decimal("0.00")
+
+                principal_balance -= manual_prin
+                avail_int = total_unpaid_interest()
+                if manual_int > avail_int:
+                    total_interest_accrued += manual_int - avail_int
+                    compounded_interest = Decimal("0.00")
+                    pending_period_interest = Decimal("0.00")
+                else:
+                    reduce_unpaid_interest(manual_int)
+            else:
+                cash_left = cash_paid
+                for fee_item in open_fees:
+                    if cash_left <= 0:
+                        break
+                    if fee_item["remaining"] <= 0:
+                        continue
+                    if cash_left >= fee_item["remaining"]:
+                        cash_left -= fee_item["remaining"]
+                        fee_item["remaining"] = Decimal("0.00")
+                    else:
+                        fee_item["remaining"] -= cash_left
+                        cash_left = Decimal("0.00")
+
+                avail_int = total_unpaid_interest()
+                if cash_left >= avail_int:
+                    interest_cleared = avail_int
+                    reduce_unpaid_interest(avail_int)
+                    cash_left -= avail_int
+                else:
+                    interest_cleared = cash_left
+                    reduce_unpaid_interest(cash_left)
+                    cash_left = Decimal("0.00")
+
+                tax_amount = calculate_tax(interest_cleared, Decimal(str(row.get("tax_rate") or 0)))
+                cash_left += tax_amount
+                if cash_left > 0:
+                    principal_balance -= cash_left
+
+    if target_date > last_event_date:
+        accrue_between(last_event_date, target_date, principal_balance)
+
+    unpaid_fees = sum((max(Decimal("0.00"), f["remaining"]) for f in open_fees), Decimal("0.00"))
+    balance_due = principal_balance + total_unpaid_interest() + unpaid_fees
+
+    if is_defaulted:
+        status = "defaulted"
+        balance_due = max(Decimal("0.00"), balance_due)
+    elif balance_due <= Decimal("0.00"):
+        status = "settled"
+        balance_due = Decimal("0.00")
+    else:
+        is_overdue = False
+        if loan.get("due_date") and loan["due_date"] < as_of:
+            is_overdue = True
+        elif (
+            loan.get("emi_start_date")
+            and loan.get("tenure_months")
+            and loan.get("emi_amount")
+        ):
+            past_emis = sum(
+                1
+                for i in range(int(loan["tenure_months"]))
+                if add_months(loan["emi_start_date"], i) < as_of
+            )
+            if past_emis > 0 and total_paid < Decimal(str(loan["emi_amount"])) * past_emis:
+                is_overdue = True
+
+        if is_overdue:
+            status = "overdue"
+        elif total_paid > Decimal("0.00"):
+            status = "partial"
+        else:
+            status = "active"
+
+    due_date = loan.get("due_date")
+    is_open = status not in ("settled", "cancelled", "defaulted")
+    days_overdue = (as_of - due_date).days if (is_open and due_date and due_date < as_of) else None
+    days_until_due = (due_date - as_of).days if (is_open and due_date and due_date >= as_of) else None
+
+    return {
+        "id": loan["id"],
+        "direction": loan["direction"],
+        "status": status,
+        "currency": str(loan["currency"]).strip(),
+        "principal": Decimal(str(loan["principal"])),
+        "emi_amount": Decimal(str(loan["emi_amount"])) if loan.get("emi_amount") is not None else None,
+        "total_paid": total_paid.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "total_interest": total_interest_accrued.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "balance_due": balance_due.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+        "date_issued": date_issued,
+        "due_date": due_date,
+        "days_overdue": days_overdue,
+        "days_until_due": days_until_due,
+        "person_name": loan.get("person_name"),
+    }
+
+
+============================================================
+File: backend/app/services/target_service.py
+============================================================
+
+from datetime import date, datetime
+import re
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.models.target import Target
+from app.schemas.target import TargetCreate, TargetUpdate
+
+MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def get_all(db: Session) -> List[Target]:
+    rows = (
+        db.execute(
+            text("""
+        SELECT t.* FROM targets t
+        LEFT JOIN loans l ON t.loan_id = l.id
+        WHERE t.is_active = true
+          AND (
+              t.scope = 'global'
+              OR (t.scope = 'loan' AND l.id IS NOT NULL AND l.status IN ('active', 'partial', 'overdue'))
+          )
+        ORDER BY t.created_at
+    """)
+        )
+        .mappings()
+        .all()
+    )
+    return [Target(**dict(r)) for r in rows]
+
+
+def get_by_id(db: Session, target_id: UUID) -> Optional[Target]:
+    row = (
+        db.execute(
+            text("SELECT * FROM targets WHERE id = :id"),
+            {"id": str(target_id)},
+        )
+        .mappings()
+        .first()
+    )
+    return Target(**dict(row)) if row else None
+
+
+def get_global(db: Session) -> Optional[Target]:
+    row = (
+        db.execute(
+            text("SELECT * FROM targets WHERE scope = 'global' AND is_active = true LIMIT 1")
+        )
+        .mappings()
+        .first()
+    )
+    return Target(**dict(row)) if row else None
+
+
+def get_for_loan(db: Session, loan_id: UUID) -> Optional[Target]:
+    row = (
+        db.execute(
+            text(
+                "SELECT * FROM targets WHERE scope = 'loan' AND loan_id = :loan_id AND is_active = true LIMIT 1"
+            ),
+            {"loan_id": str(loan_id)},
+        )
+        .mappings()
+        .first()
+    )
+    return Target(**dict(row)) if row else None
+
+
+def create(db: Session, data: TargetCreate) -> Target:
+    # Deactivate existing active target for same scope
+    if str(data.scope) in ("global", "global_"):
+        db.execute(
+            text("UPDATE targets SET is_active = false WHERE scope = 'global' AND is_active = true")
+        )
+    else:
+        db.execute(
+            text(
+                "UPDATE targets SET is_active = false WHERE scope = 'loan' AND loan_id = :loan_id AND is_active = true"
+            ),
+            {"loan_id": str(data.loan_id)},
+        )
+
+    scope_val = "global" if str(data.scope) in ("global", "global_") else "loan"
+    loan_id_val = str(data.loan_id) if data.loan_id else None
+
+    row = (
+        db.execute(
+            text("""
+        INSERT INTO targets (id, scope, loan_id, monthly_amount, currency, notes, is_active)
+        VALUES (gen_random_uuid(), :scope, :loan_id, :monthly_amount, :currency, :notes, true)
+        RETURNING *
+    """),
+            {
+                "scope": scope_val,
+                "loan_id": loan_id_val,
+                "monthly_amount": float(data.monthly_amount),
+                "currency": data.currency,
+                "notes": data.notes,
+            },
+        )
+        .mappings()
+        .first()
+    )
+
+    db.commit()
+    return Target(**dict(row))
+
+
+def update(db: Session, target_id: UUID, data: TargetUpdate) -> Optional[Target]:
+    fields = data.model_dump(exclude_unset=True)
+    if not fields:
+        return get_by_id(db, target_id)
+    sets = ", ".join([f"{k} = :{k}" for k in fields])
+    fields["id"] = str(target_id)
+    db.execute(text(f"UPDATE targets SET {sets} WHERE id = :id"), fields)
+    db.commit()
+    return get_by_id(db, target_id)
+
+
+def delete(db: Session, target_id: UUID) -> bool:
+    result = db.execute(
+        text("DELETE FROM targets WHERE id = :id"),
+        {"id": str(target_id)},
+    )
+    db.commit()
+    return result.rowcount > 0
+
+
+def get_progress(db: Session, target: Target, target_month: str = None) -> dict:
+    # 1. Determine the Start and End of the target month
+    if target_month:
+        if not MONTH_RE.match(target_month):
+            raise HTTPException(status_code=422, detail="month must be in YYYY-MM format")
+        dt = datetime.strptime(target_month, "%Y-%m").date()
+        month_start = dt.replace(day=1)
+    else:
+        month_start = date.today().replace(day=1)
+
+    # Cap the timeframe at the 1st of the NEXT month
+    if month_start.month == 12:
+        month_end = date(month_start.year + 1, 1, 1)
+    else:
+        month_end = date(month_start.year, month_start.month + 1, 1)
+
+    scope_val = str(target.scope).replace("global_", "global")
+
+    # 2. Query with strict bounds (>= month_start AND < month_end)
+    if scope_val == "global":
+        result = (
+            db.execute(
+                text("""
+            SELECT COALESCE(SUM(p.amount), 0) AS total
+            FROM payments p
+            JOIN loans l ON p.loan_id = l.id
+            WHERE p.payment_date >= :month_start
+              AND p.payment_date < :month_end
+              AND l.status != 'cancelled'
+              AND l.currency = :currency
+        """),
+                {
+                    "month_start": month_start,
+                    "month_end": month_end,
+                    "currency": target.currency,
+                },
+            )
+            .mappings()
+            .first()
+        )
+    else:
+        result = (
+            db.execute(
+                text("""
+            SELECT COALESCE(SUM(amount), 0) AS total
+            FROM payments
+            WHERE loan_id = :loan_id
+              AND payment_date >= :month_start
+              AND payment_date < :month_end
+        """),
+                {
+                    "loan_id": str(target.loan_id),
+                    "month_start": month_start,
+                    "month_end": month_end,
+                },
+            )
+            .mappings()
+            .first()
+        )
+
+    paid = float(result["total"])
+    target_amount = float(target.monthly_amount)
+    raw_pct = (paid / target_amount * 100) if target_amount > 0 else 0
+    safe_pct = min(100.0, raw_pct)
+
+    person_name = None
+    if target.loan_id:
+        name_row = (
+            db.execute(
+                text("""
+            SELECT p.full_name
+            FROM loans l JOIN persons p ON l.person_id = p.id
+            WHERE l.id = :loan_id
+        """),
+                {"loan_id": str(target.loan_id)},
+            )
+            .mappings()
+            .first()
+        )
+        if name_row:
+            person_name = name_row["full_name"]
+
+    return {
+        "target_id": str(target.id),
+        "scope": scope_val,
+        "loan_id": str(target.loan_id) if target.loan_id else None,
+        "person_name": person_name,
+        "monthly_amount": target_amount,
+        "currency": target.currency,
+        "paid_this_month": paid,
+        "remaining": max(0, target_amount - paid),
+        "percentage": round(safe_pct, 1),
+        "month": month_start.strftime("%B %Y"),
+        "query_month": month_start.strftime("%Y-%m"),
+    }
+
+
+============================================================
+File: backend/app/services/trends_service.py
+============================================================
+
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Optional
+
+from dateutil.relativedelta import relativedelta
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.config import settings
+
+ZERO = Decimal("0.00")
+Q2 = Decimal("0.01")
+
+
+def get_lending_trends(
+    db: Session, months: int = 18, currency: Optional[str] = None
+) -> list:
+    """
+    Returns month-end running outstanding principal (lent vs borrowed)
+    plus cumulative lifetime loss from defaulted lent loans.
+    """
+    target_currency = (currency or settings.DEFAULT_CURRENCY).upper()
+    today = date.today()
+    start_month = today.replace(day=1) - relativedelta(months=months - 1)
+
+    loans = (
+        db.execute(
+            text("""
+        SELECT
+            id,
+            direction,
+            status,
+            principal,
+            balance_due,
+            date_issued,
+            COALESCE(closed_at, updated_at::date) AS effective_closed_at
+        FROM loans
+        WHERE status != 'cancelled'
+          AND currency = :currency
+    """),
+            {"currency": target_currency},
+        )
+        .mappings()
+        .all()
+    )
+
+    payments = (
+        db.execute(
+            text("""
+        SELECT p.loan_id, p.payment_date, p.principal_component
+        FROM payments p
+        JOIN loans l ON l.id = p.loan_id
+        WHERE l.status != 'cancelled'
+          AND l.currency = :currency
+    """),
+            {"currency": target_currency},
+        )
+        .mappings()
+        .all()
+    )
+
+    payments_by_loan = {}
+    for p in payments:
+        payments_by_loan.setdefault(p["loan_id"], []).append(p)
+
+    result = []
+    cursor = start_month
+
+    for _ in range(months):
+        next_month = cursor + relativedelta(months=1)
+        month_end = next_month - timedelta(days=1)
+
+        issued_lent = ZERO
+        issued_borrowed = ZERO
+        outstanding_lent = ZERO
+        outstanding_borrowed = ZERO
+        cumulative_lost = ZERO
+
+        for l in loans:
+            if l["date_issued"] > month_end:
+                continue
+
+            l_principal = Decimal(str(l["principal"] or 0))
+            if cursor <= l["date_issued"] <= month_end:
+                if l["direction"] == "lent":
+                    issued_lent += l_principal
+                else:
+                    issued_borrowed += l_principal
+
+            # Once defaulted, move out of active exposure and into permanent lifetime loss
+            if l["status"] == "defaulted" and l["effective_closed_at"] <= month_end:
+                if l["direction"] == "lent":
+                    cumulative_lost += Decimal(str(l["balance_due"] or 0))
+                continue
+
+            loan_pays = payments_by_loan.get(l["id"], [])
+            prin_paid = sum(
+                (Decimal(str(p["principal_component"] or 0)) for p in loan_pays if p["payment_date"] <= month_end),
+                ZERO,
+            )
+            rem_principal = max(ZERO, l_principal - prin_paid)
+
+            if l["status"] == "settled":
+                last_pay = max((p["payment_date"] for p in loan_pays), default=None)
+                if last_pay and last_pay <= month_end:
+                    rem_principal = ZERO
+
+            if l["direction"] == "lent":
+                outstanding_lent += rem_principal
+            else:
+                outstanding_borrowed += rem_principal
+
+        result.append({
+            "month": cursor.strftime("%b %Y"),
+            "currency": target_currency,
+            "lent": float(issued_lent.quantize(Q2, rounding=ROUND_HALF_UP)),
+            "borrowed": float(issued_borrowed.quantize(Q2, rounding=ROUND_HALF_UP)),
+            "outstanding_lent": float(outstanding_lent.quantize(Q2, rounding=ROUND_HALF_UP)),
+            "outstanding_borrowed": float(outstanding_borrowed.quantize(Q2, rounding=ROUND_HALF_UP)),
+            "cumulative_lost": float(cumulative_lost.quantize(Q2, rounding=ROUND_HALF_UP)),
+        })
+        cursor = next_month
+
+    return result
+
+
+============================================================
+File: backend/app/utils/__init__.py
+============================================================
+
+
+
+============================================================
+File: backend/app/utils/files.py
+============================================================
+
+import os
+import uuid
+from fastapi import UploadFile
+
+CHUNK_SIZE = 64 * 1024  # 64 KB streaming reads
+
+ALLOWED_IMAGES = {
+    "image/jpeg": ".jpg",
+    "image/png":  ".png",
+    "image/webp": ".webp",
+}
+
+ALLOWED_ATTACHMENTS = {
+    **ALLOWED_IMAGES,
+    "application/pdf": ".pdf",
+}
+
+
+def detect_mime_from_magic(header: bytes) -> str | None:
+    if header.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "image/webp"
+    if header.startswith(b"%PDF-"):
+        return "application/pdf"
+    return None
+
+
+def safe_resolve_upload(base_dir: str, rel_path: str) -> str:
+    real_base = os.path.realpath(base_dir)
+    real_target = os.path.realpath(os.path.join(real_base, rel_path))
+    if not real_target.startswith(real_base + os.sep):
+        raise ValueError("Invalid file path")
+    return real_target
+
+
+async def save_validated_upload(
+    file: UploadFile,
+    base_dir: str,
+    subdir_parts: tuple[str, ...],
+    allowed_mimes: dict[str, str],
+    max_mb: int,
+) -> dict:
+    max_bytes = max_mb * 1024 * 1024
+
+    first_chunk = await file.read(CHUNK_SIZE)
+    if not first_chunk:
+        raise ValueError("Uploaded file is empty.")
+
+    detected_mime = detect_mime_from_magic(first_chunk[:16])
+    if detected_mime not in allowed_mimes:
+        raise ValueError("Unsupported file type. Allowed: JPG, PNG, WEBP" + (", PDF" if "application/pdf" in allowed_mimes else ""))
+
+    ext = allowed_mimes[detected_mime]
+    filename = f"{uuid.uuid4()}{ext}"
+    rel_dir = os.path.join(*subdir_parts)
+    abs_dir = os.path.join(base_dir, rel_dir)
+    os.makedirs(abs_dir, exist_ok=True)
+    abs_path = os.path.join(abs_dir, filename)
+
+    total_bytes = 0
+    try:
+        with open(abs_path, "wb") as out:
+            chunk = first_chunk
+            while chunk:
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise ValueError(f"File too large. Max {max_mb}MB allowed.")
+                out.write(chunk)
+                chunk = await file.read(CHUNK_SIZE)
+    except Exception:
+        if os.path.exists(abs_path):
+            os.remove(abs_path)
+        raise
+
+    return {
+        "rel_path": os.path.join(rel_dir, filename),
+        "mime_type": detected_mime,
+        "size_kb": max(1, (total_bytes + 1023) // 1024),
+        "filename": filename,
+    }
+
+
+============================================================
+File: backend/app/utils/finance.py
+============================================================
+
+import calendar
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def smart_annualize_rate(entered_rate: Decimal, period: str) -> Decimal:
+    """
+    Strict conversion: Converts the entered UI rate to an Annual Percentage Rate (APR)
+    based EXACTLY on the dropdown period. No guessing.
+    """
+    rate = Decimal(str(entered_rate))
+    period = period.lower() if period else "yearly"
+
+    if period == "monthly":
+        return rate * Decimal("12")
+    elif period == "weekly":
+        return rate * Decimal("52")
+    elif period == "daily":
+        return rate * Decimal("365")
+
+    return rate
+
+
+def add_months(start_date: date, months: int) -> date:
+    month = start_date.month - 1 + months
+    year = start_date.year + month // 12
+    month = month % 12 + 1
+    day = min(start_date.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def calculate_emi(principal: Decimal, annual_rate: Decimal, months: int) -> Decimal:
+    """Calculates the fixed Equated Monthly Installment (EMI)."""
+    if months <= 0:
+        return Decimal("0.00")
+    if annual_rate == 0:
+        return (principal / Decimal(months)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    monthly_rate = (annual_rate / Decimal("100")) / Decimal("12")
+    compound_factor = (Decimal("1") + monthly_rate) ** months
+    emi = principal * monthly_rate * compound_factor / (compound_factor - Decimal("1"))
+
+    return emi.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def generate_emi_schedule(
+    principal: Decimal,
+    entered_rate: Decimal,
+    interest_period: str,
+    tenure_months: int,
+    start_date: date,
+    emi_amount: Decimal | None = None,
+    upfront_fees: Decimal = Decimal("0.00"),
+) -> dict:
+    principal = Decimal(str(principal))
+    annual_rate = smart_annualize_rate(Decimal(str(entered_rate)), interest_period)
+    emi_base = (
+        Decimal(str(emi_amount))
+        if emi_amount is not None
+        else calculate_emi(principal, annual_rate, tenure_months)
+    )
+    monthly_rate = (annual_rate / Decimal("100")) / Decimal("12")
+
+    remaining = principal
+    rows = []
+
+    for i in range(1, tenure_months + 1):
+        due = add_months(start_date, i - 1)
+        fee_part = upfront_fees if i == 1 else Decimal("0.00")
+
+        interest_part = (remaining * monthly_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if i == tenure_months:
+            principal_part = remaining
+        else:
+            principal_part = (emi_base - interest_part).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if principal_part < 0:
+                principal_part = Decimal("0.00")
+            if principal_part > remaining:
+                principal_part = remaining
+
+        remaining = (remaining - principal_part).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if remaining < 0:
+            remaining = Decimal("0.00")
+
+        total_expected = (principal_part + interest_part + fee_part).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        rows.append({
+            "installment": i,
+            "due_date": due.isoformat(),
+            "total_expected": float(total_expected),
+            "interest_component": float(interest_part),
+            "fees_component": float(fee_part),
+            "principal_component": float(principal_part),
+            "remaining_principal": float(remaining),
+        })
+
+    return {
+        "annual_rate": float(annual_rate),
+        "emi_amount": float(emi_base),
+        "schedule": rows,
+    }
+
+
+def calculate_days_between(start_date: date, end_date: date) -> int:
+    """Returns the exact number of days between two dates."""
+    return max(0, (end_date - start_date).days)
+
+
+def _is_last_day_of_feb(d: date) -> bool:
+    return d.month == 2 and d.day == calendar.monthrange(d.year, 2)[1]
+
+
+def get_30_360_days(start_date: date, end_date: date) -> int:
+    """
+    Returns days between two dates using the standard US/NASD 30/360
+    banking convention (including end-of-February EOM handling).
+    """
+    if end_date <= start_date:
+        return 0
+
+    d1, m1, y1 = start_date.day, start_date.month, start_date.year
+    d2, m2, y2 = end_date.day, end_date.month, end_date.year
+
+    if _is_last_day_of_feb(start_date) and _is_last_day_of_feb(end_date):
+        d2 = 30
+    if _is_last_day_of_feb(start_date) or d1 == 31:
+        d1 = 30
+    if d2 == 31 and d1 == 30:
+        d2 = 30
+
+    return max(0, 360 * (y2 - y1) + 30 * (m2 - m1) + (d2 - d1))
+
+
+def calculate_pro_rata_interest(
+    principal: Decimal,
+    entered_rate: Decimal,
+    days: int,
+    period: str = "yearly",
+    use_360: bool = False,
+) -> Decimal:
+    """Calculates exact daily interest using Smart Annualization (Actual/365 or 30/360)."""
+    if entered_rate == 0 or days <= 0 or principal <= 0:
+        return Decimal("0.00")
+
+    annual_rate = smart_annualize_rate(entered_rate, period)
+    divisor = Decimal("360") if use_360 else Decimal("365")
+    daily_rate = (annual_rate / Decimal("100")) / divisor
+    interest = principal * daily_rate * Decimal(str(days))
+
+    return interest.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def calculate_tax(base_amount: Decimal, tax_rate: Decimal) -> Decimal:
+    """Calculates exact tax amount given a base amount and percentage rate."""
+    if tax_rate <= 0 or base_amount <= 0:
+        return Decimal("0.00")
+
+    tax = base_amount * (Decimal(str(tax_rate)) / Decimal("100"))
+    return tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+============================================================
+File: backend/app/utils/security.py
+============================================================
+
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import jwt
+
+from app.config import settings
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return bcrypt.checkpw(
+        plain_password.encode("utf-8"),
+        hashed_password.encode("utf-8"),
+    )
+
+
+def get_password_hash(password: str) -> str:
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + timedelta(days=7)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm="HS256")
+
+
+============================================================
+File: backend/migrations/002_targets.sql
+============================================================
+
+-- ═══════════════════════════════════════════════════════════════
+--  Migration 002 — Payment Targets
+--  Adds support for global and per-loan monthly payment targets
+-- ═══════════════════════════════════════════════════════════════
+
+CREATE TABLE targets (
+    id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    scope           VARCHAR(50)  NOT NULL,  -- Reverted to VARCHAR to match legacy data
+    loan_id         UUID         REFERENCES loans(id) ON DELETE CASCADE,
+    monthly_amount  NUMERIC(15,2) NOT NULL CHECK (monthly_amount >= 0),
+    currency        CHAR(3)      NOT NULL DEFAULT 'INR',
+    notes           TEXT,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT chk_target_scope CHECK (
+        (scope = 'loan' AND loan_id IS NOT NULL) OR
+        (scope = 'global' AND loan_id IS NULL)
+    )
+);
+
+CREATE UNIQUE INDEX uq_target_global_active
+    ON targets (scope) WHERE scope = 'global' AND is_active = TRUE;
+
+CREATE UNIQUE INDEX uq_target_loan_active
+    ON targets (loan_id) WHERE scope = 'loan' AND is_active = TRUE;
+
+CREATE TRIGGER trg_targets_updated_at
+    BEFORE UPDATE ON targets
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+
+============================================================
+File: backend/migrations/003_advanced_loans.sql
+============================================================
+
+-- ═══════════════════════════════════════════════════════════════
+-- Migration 003 — Advanced Loan Features
+-- Adds support for EMI, Pro-Rata, Fees, and Payment Splitting
+-- ═══════════════════════════════════════════════════════════════
+
+-- 1. New ENUMS for advanced tracking
+CREATE TYPE amortization_type AS ENUM ('simple', 'emi', 'pro_rata');
+CREATE TYPE fee_status AS ENUM ('pending', 'paid', 'waived');
+
+-- 2. Update Loans Table
+ALTER TABLE loans
+ADD COLUMN amortization_type amortization_type NOT NULL DEFAULT 'simple',
+ADD COLUMN term_months INTEGER;
+
+-- 3. Update Payments Table
+ALTER TABLE payments
+ADD COLUMN principal_component NUMERIC(15,2) NOT NULL DEFAULT 0,
+ADD COLUMN interest_component NUMERIC(15,2) NOT NULL DEFAULT 0;
+
+-- 4. Create Loan Fees Table
+CREATE TABLE loan_fees (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    loan_id UUID NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    fee_name VARCHAR(100) NOT NULL,
+    amount NUMERIC(15,2) NOT NULL CHECK (amount > 0),
+    status fee_status NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_loan_fees_loan_id ON loan_fees (loan_id);
+
+CREATE TRIGGER trg_loan_fees_updated_at
+BEFORE UPDATE ON loan_fees
+FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- 5. Update Views to prevent breakage
+DROP VIEW IF EXISTS v_loan_summary CASCADE;
+
+CREATE VIEW v_loan_summary AS
+SELECT
+    l.id,
+    l.direction,
+    l.status,
+    l.currency,
+    l.principal,
+    l.interest_rate,
+    l.interest_type,
+    l.interest_period,
+    l.amortization_type,
+    l.term_months,
+    l.total_paid,
+    l.total_interest,
+    l.balance_due,
+    l.date_issued,
+    l.due_date,
+    l.purpose,
+    p.id AS person_id,
+    p.full_name AS person_name,
+    p.nickname AS person_nickname,
+    p.phone AS person_phone,
+    p.relationship AS person_relationship,
+    CASE
+        WHEN l.due_date IS NOT NULL AND l.due_date < CURRENT_DATE AND l.status NOT IN ('settled','cancelled')
+        THEN (CURRENT_DATE - l.due_date)
+        ELSE NULL
+    END AS days_overdue,
+    CASE
+        WHEN l.due_date IS NOT NULL AND l.due_date >= CURRENT_DATE AND l.status NOT IN ('settled','cancelled')
+        THEN (l.due_date - CURRENT_DATE)
+        ELSE NULL
+    END AS days_until_due
+FROM loans l
+JOIN persons p ON l.person_id = p.id;
+

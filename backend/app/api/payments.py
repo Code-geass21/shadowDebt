@@ -19,7 +19,6 @@ def get_payment(payment_id: UUID, db: Session = Depends(get_db)):
 
 @router.post("/", response_model=PaymentResponse, status_code=201)
 def create_payment(data: PaymentCreate, db: Session = Depends(get_db)):
-    # Simply create the payment and let the Postgres Database Trigger handle the logging!
     payment = payment_service.create(db, data)
     return payment
 

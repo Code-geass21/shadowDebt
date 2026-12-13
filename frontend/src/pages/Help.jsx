@@ -23,25 +23,25 @@ function Help() {
 
   const getTabStyle = (tabName) => ({
     padding: '14px 28px', fontSize: '17px', fontWeight: '800', cursor: 'pointer',
-    background: activeTab === tabName ? 'var(--primary-color)' : 'transparent',
+    background: activeTab === tabName ? 'var(--text-link)' : 'transparent',
     color: activeTab === tabName ? '#ffffff' : 'var(--text-secondary)',
     border: 'none', borderRadius: '8px', transition: 'all 0.2s', letterSpacing: '0.5px'
   });
 
   const tocCardStyle = {
-    background: 'var(--bg-secondary)', borderRadius: 10, padding: 30, marginBottom: 40,
-    border: '1px solid var(--border-color)', borderTop: '5px solid var(--primary-color)',
+    background: 'var(--bg-card)', borderRadius: 10, padding: 30, marginBottom: 40,
+    border: '1px solid var(--border-color)', borderTop: '5px solid var(--text-link)',
     boxShadow: '0 4px 6px rgba(0,0,0,0.05)'
   };
 
   const tocItemStyle = {
-    color: 'var(--primary-color)', cursor: 'pointer', fontWeight: '600',
+    color: 'var(--text-link)', cursor: 'pointer', fontWeight: '600',
     fontSize: '15.5px', display: 'inline-block', textDecoration: 'none',
     padding: '6px 0', transition: 'color 0.2s'
   };
 
   const cardStyle = {
-    background: 'var(--bg-secondary)', borderRadius: 14, padding: 40, marginBottom: 35,
+    background: 'var(--bg-card)', borderRadius: 14, padding: 40, marginBottom: 35,
     border: '1px solid var(--border-color)', boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
   };
 
@@ -57,12 +57,12 @@ function Help() {
   const liStyle = { marginBottom: '10px' };
 
   const codeStyle = {
-    fontFamily: 'monospace', background: 'var(--bg-primary)', padding: '3px 8px',
+    fontFamily: 'monospace', background: 'var(--bg-tertiary)', padding: '3px 8px',
     borderRadius: '5px', border: '1px solid var(--border-color)', fontSize: '14px', color: '#e83e8c'
   };
 
   const preBlockStyle = {
-    fontFamily: 'monospace', background: 'var(--bg-primary)', padding: '20px',
+    fontFamily: 'monospace', background: 'var(--bg-tertiary)', padding: '20px',
     borderRadius: '8px', border: '1px solid var(--border-color)', fontSize: '14px',
     overflowX: 'auto', color: 'var(--text-secondary)', marginBottom: '20px', lineHeight: 1.6
   };
@@ -101,9 +101,9 @@ function Help() {
                 <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-loans')}>5. Exhaustive Loan Lifecycle Management</span></li>
               </ul>
               <ul style={{ listStyleType: 'none', padding: 0, margin: 0 }}>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-payments')}>6. Strict Ledger Payments & Penalty Logic</span></li>
+                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-payments')}>6. Audited Ledger Payments & Penalty Logic</span></li>
                 <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-alerts')}>7. Asynchronous Notification & Alert System</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-targets')}>8. Time Travel & Financial Target Setting</span></li>
+                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-targets')}>8. Dashboard Month Filter & Financial Target Setting</span></li>
                 <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-attachments')}>9. Secure Document Vault & Attachments</span></li>
                 <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-backups')}>10. Data Sovereignty: Backups & Restore</span></li>
               </ul>
@@ -119,7 +119,7 @@ function Help() {
               <li style={liStyle}><span style={highlightStyle}>Principal (P):</span> The absolute initial capital disbursed to the borrower. This number forms the baseline of all subsequent calculations. It must represent the exact amount of cash handed over, prior to any fees or advanced interest deductions.</li>
               <li style={liStyle}><span style={highlightStyle}>Interest Rate (R):</span> The cost of borrowing, strictly represented as an Annual Percentage Rate (APR). The backend engine automatically divides this annual rate by 12 to calculate the accurate monthly burden when generating EMI schedules.</li>
               <li style={liStyle}><span style={highlightStyle}>Duration (N):</span> The lifespan of the contract, strictly measured in sequential 30-day blocks (months). A one-year loan must be entered as 12.</li>
-              <li style={liStyle}><span style={highlightStyle}>Equated Monthly Installment (EMI):</span> The core mathematical output of the system. The application uses the standard amortized loan formula: <code>EMI = [P x R x (1+R)^N] / [(1+R)^N - 1]</code>. This determines the exact, non-negotiable amount the borrower is expected to deliver every 30 days to systematically reduce their principal and interest to precisely zero by the end of the duration.</li>
+              <li style={liStyle}><span style={highlightStyle}>Equated Monthly Installment (EMI):</span> The core mathematical output of the system. The application uses the standard amortized loan formula: <code style={codeStyle}>EMI = [P x R x (1+R)^N] / [(1+R)^N - 1]</code>. This determines the exact, non-negotiable amount the borrower is expected to deliver every 30 days to systematically reduce their principal and interest to precisely zero by the end of the duration.</li>
             </ul>
           </div>
 
@@ -136,13 +136,13 @@ function Help() {
           <div id="user-dashboard" style={cardStyle}>
             <h2 style={h2Style}>3. Dashboard Mechanics & Data Aggregation</h2>
             <p style={pStyle}>
-              The Dashboard serves as the central intelligence hub of the application. It does not simply list data; it aggressively queries the PostgreSQL database, compiling millions of potential data points into three highly critical financial metrics designed to give you an instantaneous snapshot of your total lending portfolio.
+              The Dashboard serves as the central intelligence hub of the application. It does not simply list data; it aggressively queries the PostgreSQL database, compiling millions of potential data points into critical financial metrics designed to give you an instantaneous snapshot of your total lending portfolio, grouped separately per currency.
             </p>
             <h3 style={h3Style}>The Aggregation Metrics</h3>
             <ul style={ulStyle}>
-              <li style={liStyle}><span style={highlightStyle}>Active Loans:</span> This is a live count of all database entries in the 'Loans' table where the <code>remaining_balance</code> column is strictly greater than zero. Closed loans, or loans that have been pre-closed via early payments, are instantly filtered out of this metric.</li>
-              <li style={liStyle}><span style={highlightStyle}>Total Outstanding Balance:</span> The most critical number on the board. The system loops through every single active loan and sums their remaining balances. This represents your total illiquid net worth currently held by external borrowers. If every borrower paid you back exactly what they owed right at this second, this is the amount of cash you would possess.</li>
-              <li style={liStyle}><span style={highlightStyle}>Collected This Month:</span> A temporally-bound metric. The system calculates the sum of all payments logged in the database where the timestamp falls specifically between the 1st and the final day of the currently selected month.</li>
+              <li style={liStyle}><span style={highlightStyle}>Active Loans:</span> This is a live count of all database entries in the Loans table where the remaining balance is strictly greater than zero. Closed loans, or loans that have been pre-closed via early payments, are instantly filtered out of this metric.</li>
+              <li style={liStyle}><span style={highlightStyle}>Total Outstanding Balance:</span> The most critical number on the board. The system loops through active loans per currency and sums their remaining balances. This represents your total illiquid net worth currently held by external borrowers.</li>
+              <li style={liStyle}><span style={highlightStyle}>Collected This Month:</span> A temporally-bound metric. The system calculates the sum of all payments logged in the database where the payment date falls within the selected month, grouped cleanly per currency.</li>
             </ul>
           </div>
 
@@ -167,76 +167,76 @@ function Help() {
             </p>
             <h3 style={h3Style}>Initiation Phase (Creating the Contract)</h3>
             <p style={pStyle}>
-              Upon clicking "New Loan," the user is prompted to select a pre-existing borrower. You then input the Principal, Rate, and Duration. At the exact moment you click submit, the FastAPI backend intercepts the data, runs the amortization algorithm, calculates the precise EMI, and commits the contract to the database. The loan is immediately flagged with an <code>ACTIVE</code> status. The system also calculates the 'Total Payable' amount, which represents the Principal plus the lifetime accumulation of interest.
+              Upon clicking "New Loan," the user is prompted to select a pre-existing borrower. You then input the Principal, Rate, and Duration. At the exact moment you click submit, the FastAPI backend intercepts the data, runs the amortization algorithm, calculates the precise EMI, and commits the contract to the database. The loan is immediately flagged with an <code style={codeStyle}>ACTIVE</code> status. The system also calculates the 'Total Payable' amount, which represents the Principal plus the lifetime accumulation of interest.
             </p>
             <h3 style={h3Style}>The Mechanics of Pre-Closure</h3>
             <p style={pStyle}>
-              Often, borrowers experience a windfall of cash and wish to terminate the debt prematurely. This is known as a Pre-Closure. The system handles this gracefully without requiring complex manual overrides. To pre-close a loan, simply view the exact numerical value listed under the <strong>Remaining Balance</strong> metric on the loan's detail page. You then log a standard payment for that exact, specific amount. The backend engine will instantly detect that the remaining balance has been reduced to absolute zero. It will autonomously strip the <code>ACTIVE</code> flag, assign a <code>CLOSED</code> flag, and permanently disable all future automated EMI alerts for that specific contract.
+              Often, borrowers experience a windfall of cash and wish to terminate the debt prematurely. This is known as a Pre-Closure. The system handles this gracefully without requiring complex manual overrides. To pre-close a loan, simply view the exact numerical value listed under the <strong>Remaining Balance</strong> metric on the loan's detail page (or generate a Pre-Close Quote). You then log a payment or execute pre-closure for that exact amount. The backend engine will instantly detect that the remaining balance has been reduced to zero, assign a <code style={codeStyle}>SETTLED</code> status, and auto-dismiss open due/overdue alerts for that specific contract.
             </p>
           </div>
 
           <div id="user-payments" style={cardStyle}>
-            <h2 style={h2Style}>6. Strict Ledger Payments & Penalty Logic</h2>
+            <h2 style={h2Style}>6. Audited Ledger Payments & Penalty Logic</h2>
             <p style={pStyle}>
-              The payment system operates on the principles of a strict, immutable accounting ledger. This design choice guarantees that financial history cannot be accidentally erased or casually modified, providing you with a bulletproof audit trail of every cent that has ever changed hands.
+              The payment system operates on an audited accounting ledger. Every financial adjustment is tracked automatically so you maintain a transparent, verifiable history of all money entering or leaving a loan contract.
             </p>
-            <h3 style={h3Style}>Executing a Payment</h3>
+            <h3 style={h3Style}>Executing, Editing & Deleting a Payment</h3>
             <p style={pStyle}>
-              When cash is physically handed to you, or a bank transfer clears your account, it must be recorded. By navigating to the specific loan and utilizing the <strong>Add Payment</strong> interface, you input the exact amount received. Because this ledger is strict, payments cannot be casually deleted via the UI once submitted—this prevents accidental data loss that could corrupt the remaining balance. Therefore, it is imperative to double-check the typed amount before committing the transaction. Once committed, the amount is instantly subtracted from the borrower's total debt.
+              When cash is physically handed to you, or a bank transfer clears your account, record it on the loan page using the <strong>Add Payment</strong> interface. If a mistake is made—such as a typo in the payment amount, date, principal/interest split, or payment method—payments can be <strong>edited or deleted</strong> directly from the loan's payment history. Every creation, edit, or deletion is permanently recorded in the loan's <strong>Audit Log</strong> (capturing the before-and-after values), and the loan's paid totals, remaining balance, and status are automatically recalculated.
             </p>
             <h3 style={h3Style}>The Penalty & Charge Engine</h3>
             <p style={pStyle}>
-              Borrowers occasionally incur penalties due to bounced checks, late payments, or contractual breaches. Instead of creating a messy, separate "Penalty Loan," the system allows you to inject charges directly into the existing contract. By clicking <strong>Add Charge</strong> and providing a description and numerical amount, the backend will forcibly add that exact amount directly to the borrower's Remaining Balance. This dynamically increases their debt ceiling, ensuring that the penalty must be paid off before the loan can ever reach a Closed status.
+              Borrowers occasionally incur penalties due to bounced checks, late payments, or contractual breaches. Instead of creating a separate "Penalty Loan," the system allows you to attach fees and charges directly to the existing contract. By adding a fee with a description and amount, the backend incorporates that charge into the contract accounting, ensuring it is tracked alongside principal and interest until settled or waived.
             </p>
           </div>
 
           <div id="user-alerts" style={cardStyle}>
             <h2 style={h2Style}>7. Asynchronous Notification & Alert System</h2>
             <p style={pStyle}>
-              A CRM is useless if it requires the user to manually check every single profile daily to see who owes money. To solve this, the application features an isolated, asynchronous Python background worker. This "night watchman" container operates completely independently of the web interface.
+              A CRM is impractical if it requires manually checking every profile daily to see who owes money. To solve this, the application features an isolated, asynchronous Python background worker container (<code style={codeStyle}>shadowdebt_worker</code>) that operates independently of the web interface.
             </p>
             <p style={pStyle}>
-              Every few hours, the worker silently wakes up and scans the entire PostgreSQL database. It compares the current date against the scheduled EMI dates of every active loan. If it detects that a payment is due within the next 3 to 7 days, it generates a yellow "Upcoming" alert, allowing you to proactively remind the borrower. More critically, if the system clock passes a scheduled payment date and no payment has been logged in the ledger, the worker generates a severe red "Overdue" alert. These alerts populate the UI badge and will remain persistently active until you manually click the "Dismiss/Resolve" button, forcing you to acknowledge the delinquency.
+              The background worker runs <strong>daily (every 24 hours)</strong> to process interest accrual and scan all open loans in PostgreSQL. It checks both <strong>dynamic EMI schedules</strong> and <strong>final loan due dates</strong> against the configured <code style={codeStyle}>ALERT_LEAD_DAYS</code> window (default <strong>7 days</strong>). Upcoming installments or due dates within that lead window generate a <code style={codeStyle}>due_soon</code> alert, while missed EMI schedules or past-due contracts generate an <code style={codeStyle}>overdue</code> alert. When you dismiss an alert in the UI, it is keyed to that specific event date and remains <strong>permanently dismissed for that event</strong> rather than reappearing on the next daily run.
             </p>
           </div>
 
           <div id="user-targets" style={cardStyle}>
-            <h2 style={h2Style}>8. Time Travel & Financial Target Setting</h2>
+            <h2 style={h2Style}>8. Dashboard Month Filter & Financial Target Setting</h2>
             <p style={pStyle}>
-              Beyond simply tracking debt, this software functions as a forward-looking financial planner. The core of this planning revolves around the Target system and the revolutionary Time Travel engine.
+              Beyond tracking active balances, the Dashboard combines monthly collection targets with a Month and Year selector so you can inspect cohort performance and monthly target progress without mixing currencies.
             </p>
-            <h3 style={h3Style}>Global and Individual Targeting</h3>
+            <h3 style={h3Style}>Monthly Targets & Per-Currency Totals</h3>
             <p style={pStyle}>
-              On the Dashboard, you are encouraged to establish a <strong>Global Target</strong>. This is your master revenue goal for the current month (e.g., setting a target of ₹100,000). As you log individual payments across various loans, the master progress bar on the Dashboard visually fills up, giving you real-time feedback on your collection efficiency. You may also assign individual targets to specific loans if you wish to track micro-goals for highly volatile borrowers.
+              On the Dashboard, you can set a <strong>Monthly Target</strong> per currency (for example, setting a monthly collection target in INR or USD). As payments are recorded for that month, the target progress bar updates to reflect collection progress for that specific currency. Across the Dashboard, all portfolio totals—such as principal lent, principal borrowed, collected amounts, and outstanding balances—are <strong>grouped separately per currency</strong> so multi-currency portfolios never distort totals by adding different currencies together.
             </p>
-            <h3 style={h3Style}>The Temporal Logic Engine (Time Travel)</h3>
+            <h3 style={h3Style}>The Dashboard Month Picker</h3>
             <p style={pStyle}>
-              Located prominently at the top of the Dashboard is a Month and Year dropdown selector. By default, this is locked to the present day. However, by altering this selector (for instance, changing it to "August 2023"), you engage the Time Travel engine. The React frontend instantly instructs the FastAPI backend to filter all database queries to that specific historical 30-day window. The Dashboard will completely rewrite itself to show you exactly what your target was in August 2023, exactly how much you collected in August 2023, and completely ignore all modern data. This allows for deep, year-over-year seasonal auditing of your lending business.
+              Located at the top of the Dashboard is a Month and Year dropdown selector, defaulting to the current month. Changing this selector filters the Dashboard's monthly loan activity to <strong>loans issued in that selected month</strong> while simultaneously loading your <strong>monthly target progress for that specific month</strong>, making it easy to review monthly origination volume and collection targets over time.
             </p>
           </div>
 
           <div id="user-attachments" style={cardStyle}>
             <h2 style={h2Style}>9. Secure Document Vault (Attachments)</h2>
             <p style={pStyle}>
-              Paper contracts degrade, get lost, or are destroyed. The software includes a fully integrated, digitized document vault to permanently tether physical evidence to digital records.
+              Paper contracts degrade, get lost, or are destroyed. The software includes a local document vault to permanently tether supporting evidence to person and loan records.
             </p>
             <p style={pStyle}>
-              At the bottom of every Loan details page is the Attachments drag-and-drop zone. You are highly encouraged to upload scanned PDF copies of physical loan agreements, JPEG photographs of the borrower's government ID cards, and PNG screenshots of digital bank transfer receipts. When uploaded, these files are stripped of malicious metadata and stored deeply within a secure, localized Docker volume on your host machine's hard drive. They are explicitly never transmitted to external cloud servers like AWS or Google Drive, guaranteeing absolute privacy for highly sensitive financial contracts. Any uploaded document can be retrieved and downloaded back to your local machine with a single click.
+              On any Person or Loan details page, you can upload supporting files such as signed agreements, government ID images, and payment receipts. Uploads are strictly restricted to <strong>JPG, PNG, WEBP, and PDF</strong> formats and are validated on the backend by inspecting the actual <strong>file signature (magic bytes)</strong> rather than trusting file extensions alone. Validated files are stored locally on the server inside <code style={codeStyle}>/app/uploads</code> (persisted via Docker volume) and are never sent to third-party cloud storage. Files are served exclusively through <strong>authenticated download endpoints</strong> with <code style={codeStyle}>Content-Disposition: attachment</code> headers so unauthorized users cannot access them and browsers treat downloads safely.
             </p>
           </div>
 
           <div id="user-backups" style={cardStyle}>
             <h2 style={h2Style}>10. Data Sovereignty: Backups & Restore</h2>
             <p style={pStyle}>
-              Because this application is 100% locally hosted and intentionally isolated from the cloud to protect your privacy, you are the sole custodian of your data. If your computer's hard drive suffers a catastrophic physical failure, the data dies with it unless you have utilized the Backup systems.
+              Because this application is self-hosted and isolated from external cloud storage, regular backups ensure you can recover cleanly from hardware failure or accidental changes.
             </p>
             <h3 style={h3Style}>The Backup Paradigm</h3>
             <p style={pStyle}>
-              By navigating to the <strong>Backup</strong> tab and executing the generation sequence, the backend triggers a complex script. It commands PostgreSQL to dump every single table, relationship, and ledger entry into a perfectly formatted JSON array. It then locates your Document Vault, compresses all PDF and image attachments, and bundles everything into a single, highly portable `.tar.gz` file. You must physically save this file to an external USB drive or secondary computer.
+              Navigating to the <strong>Backup</strong> tab and triggering a backup creates a <strong>timestamped server folder</strong> inside <code style={codeStyle}>/app/backups</code> containing three artifacts: a complete JSON export (<code style={codeStyle}>data_*.json</code>), a full PostgreSQL SQL dump (<code style={codeStyle}>database_*.sql</code>), and a copy of all uploaded files from <code style={codeStyle}>/app/uploads</code>. You can download any backup snapshot directly from the UI as a single portable <code style={codeStyle}>.zip</code> archive for offsite storage.
             </p>
-            <h3 style={h3Style}>The Resurrection Protocol (Restore)</h3>
+            <h3 style={h3Style}>Atomic JSON Restore & Safety Snapshot</h3>
             <p style={pStyle}>
-              In the event of total hardware loss, recovery is seamless. You simply acquire a new computer, install Docker, and spin up a fresh, empty version of the Loan Tracker application. By navigating to the <strong>Restore</strong> tab and uploading your saved `.tar.gz` backup file, the system will execute a total overwrite. It will inject the JSON data back into the empty PostgreSQL tables, reconstruct the foreign key relationships, and unpack your PDFs back into the Document Vault. Within seconds, your entire application will be restored to the exact state it was in at the moment the backup was generated.
+              To restore data, upload a previously exported <code style={codeStyle}>data_*.json</code> file in the <strong>Restore</strong> tab. Before modifying any live records, the backend automatically creates a <strong>pre-restore safety backup</strong> on the server. The JSON restore then executes <strong>atomically inside a single database transaction</strong>—repopulating persons, loans, fees, payments, ledger entries, alerts, audit logs, and targets—so if any validation or constraint error occurs, the entire transaction rolls back cleanly without leaving partial data.
             </p>
           </div>
         </div>
@@ -261,7 +261,7 @@ function Help() {
               <ul style={{ listStyleType: 'none', padding: 0, margin: 0 }}>
                 <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-backend')}>4. Backend Codebase Breakdown (FastAPI + Python)</span></li>
                 <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-database')}>5. Database Mechanics & Background Worker</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-docker')}>6. DevOps, Bind Mounts & Deployment Traps</span></li>
+                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-docker')}>6. DevOps, Migrations & Deployment Traps</span></li>
               </ul>
             </div>
           </div>
@@ -269,97 +269,95 @@ function Help() {
           <div id="dev-architecture" style={cardStyle}>
             <h2 style={h2Style}>1. Microservices Architecture (The 5 Containers)</h2>
             <p style={pStyle}>
-              Welcome to the codebase. If you are a junior developer or system administrator inheriting this project, you must first understand that this is not a monolithic application. It utilizes a modern <strong>Microservices Architecture</strong> orchestrated entirely by Docker and Docker-Compose. The software is fractured into 5 distinct, highly specialized "Containers." Think of a container as a miniature, isolated computer running a lightweight Linux operating system, designed to execute exactly one task with maximum efficiency.
+              This project uses a containerized <strong>Microservices Architecture</strong> orchestrated by Docker Compose, split into 5 specialized <code style={codeStyle}>shadowdebt_*</code> containers on an isolated internal bridge network:
             </p>
             <ul style={ulStyle}>
-              <li style={liStyle}><span style={highlightStyle}>1. Nginx (Reverse Proxy):</span> The absolute front-line defender and traffic director. It stands at the main gate, receives all incoming HTTP requests, and decides whether the request is asking for a visual web page or a backend data calculation, routing it accordingly.</li>
-              <li style={liStyle}><span style={highlightStyle}>2. Frontend (React/Vite):</span> The presentation layer. This container serves the compiled HTML, CSS, and JavaScript files that paint the user interface, render the charts, and handle user clicks.</li>
-              <li style={liStyle}><span style={highlightStyle}>3. Backend (FastAPI):</span> The mathematical brain. Built on Python 3.11, this container receives raw data, validates it against strict schemas, performs complex financial amortization logic, and dictates commands to the database.</li>
-              <li style={liStyle}><span style={highlightStyle}>4. Database (PostgreSQL 16):</span> The permanent filing cabinet. A highly structured, relational SQL database responsible for securely persisting all application data to the host machine's hard drive.</li>
-              <li style={liStyle}><span style={highlightStyle}>5. Worker (Python):</span> The asynchronous night-watchman. This container runs a perpetual loop, waking up periodically to scan the database for time-sensitive events (like late payments) without requiring user interaction.</li>
+              <li style={liStyle}><span style={highlightStyle}>1. <code style={codeStyle}>shadowdebt_nginx</code> (Reverse Proxy):</span> The front-line gateway listening on host port <code style={codeStyle}>54316</code> (mapped to container port <code style={codeStyle}>80</code>). It routes <code style={codeStyle}>/api/</code> and <code style={codeStyle}>/health</code> requests to the FastAPI backend and serves all frontend routes from the static frontend Nginx container.</li>
+              <li style={liStyle}><span style={highlightStyle}>2. <code style={codeStyle}>shadowdebt_frontend</code> (Static Production Nginx):</span> A multi-stage Docker build (<code style={codeStyle}>node:20-alpine</code> builder into <code style={codeStyle}>nginx:1.25-alpine</code>) that compiles the React/Vite app with <code style={codeStyle}>npm run build</code> and serves the minified static bundle on internal port <code style={codeStyle}>80</code> with SPA fallback routing.</li>
+              <li style={liStyle}><span style={highlightStyle}>3. <code style={codeStyle}>shadowdebt_backend</code> (FastAPI + Python 3.12):</span> The API and financial engine running on <code style={codeStyle}>python:3.12-slim</code> with Uvicorn, handling authentication, Pydantic validation, amortization math, PDF/XLSX/TXT statement exports, backups, and SQLAlchemy ORM persistence.</li>
+              <li style={liStyle}><span style={highlightStyle}>4. <code style={codeStyle}>shadowdebt_db</code> (PostgreSQL 16):</span> The relational database persisting all tables, enums, and ledger records in the <code style={codeStyle}>postgres_data</code> volume.</li>
+              <li style={liStyle}><span style={highlightStyle}>5. <code style={codeStyle}>shadowdebt_worker</code> (Python 3.12 Worker):</span> The asynchronous background container running <code style={codeStyle}>python -m app.worker</code> on a 24-hour loop to process daily interest accrual and generate due-soon/overdue alerts.</li>
             </ul>
           </div>
 
           <div id="dev-network" style={cardStyle}>
             <h2 style={h2Style}>2. The Network Flow (Journey of a Packet)</h2>
             <p style={pStyle}>
-              To truly grasp how the codebase operates, you must understand how data traverses the internal Docker bridge network. Let us trace the exact chronological journey of a single network packet when a user attempts to add a new loan via the interface.
+              To understand how data traverses the internal Docker bridge network, trace the chronological journey of a request when a user adds a new loan via the UI:
             </p>
             <ol style={ulStyle}>
-              <li style={liStyle}><strong>The Browser:</strong> The user fills out the form in the React UI and clicks submit. The Axios library constructs a JSON payload containing the Principal and Rate. React sends this POST request packet to the destination URL: <code>http://localhost:8090/api/loans</code>.</li>
-              <li style={liStyle}><strong>Nginx (Port 8090):</strong> The packet hits the Nginx container listening on the host's port 8090. Nginx analyzes the URL path. Because the path begins with the crucial <code>/api</code> prefix, Nginx recognizes this as a backend data request, strips the prefix, and securely proxies the packet deep into the isolated internal Docker network, hurling it at the FastAPI container on port 8000.</li>
-              <li style={liStyle}><strong>FastAPI Backend (Port 8000):</strong> Python receives the packet. Before doing any math, the payload is slammed into a <em>Pydantic Schema</em>. If the user maliciously typed the word "Hello" into the numerical Principal field, Pydantic immediately rejects the packet and returns a 422 Validation Error. If the data is clean, the Python Router calculates the exact EMI utilizing the amortization formula.</li>
-              <li style={liStyle}><strong>SQLAlchemy ORM:</strong> The Python application does not write SQL directly. It uses SQLAlchemy (an Object-Relational Mapper) to convert the Python variables into a highly optimized, dialect-specific SQL <code>INSERT</code> query, which is then transmitted to the PostgreSQL container via port 5432.</li>
-              <li style={liStyle}><strong>PostgreSQL:</strong> The database receives the query, permanently etches the new loan data onto the host machine's physical storage volume, and transmits a "Success 200 OK" signal back up the entire chain, passing through Python and Nginx until it reaches the React frontend, which instantly renders a green success toast on the user's monitor!</li>
+              <li style={liStyle}><strong>The Browser:</strong> The user submits the form in the React UI. Axios sends a POST request with a JSON payload and Bearer token to <code style={codeStyle}>http://localhost:54316/api/loans/</code> (or your configured host/domain on port <code style={codeStyle}>54316</code>).</li>
+              <li style={liStyle}><strong>Nginx Gateway (<code style={codeStyle}>shadowdebt_nginx</code> on Port 54316):</strong> Nginx receives the packet on host port <code style={codeStyle}>54316</code>, matches the <code style={codeStyle}>/api/</code> location block, strips the <code style={codeStyle}>/api/</code> prefix, and proxies the request internally to <code style={codeStyle}>http://backend:8000/</code>.</li>
+              <li style={liStyle}><strong>FastAPI Backend (<code style={codeStyle}>shadowdebt_backend</code> on Port 8000):</strong> FastAPI verifies the JWT token, validates the request body against the <code style={codeStyle}>LoanCreate</code> Pydantic schema (returning HTTP 422 on invalid types or values), and computes the EMI and balance fields.</li>
+              <li style={liStyle}><strong>SQLAlchemy ORM:</strong> SQLAlchemy translates the ORM models (registered centrally via <code style={codeStyle}>app/models/__init__.py</code>) into parameterized SQL statements sent over the internal Docker network to <code style={codeStyle}>shadowdebt_db:5432</code>.</li>
+              <li style={liStyle}><strong>PostgreSQL (<code style={codeStyle}>shadowdebt_db</code>):</strong> PostgreSQL commits the loan and audit log entries to disk and returns the created record back through FastAPI and Nginx to the browser, which updates the UI and displays a confirmation toast.</li>
             </ol>
           </div>
 
           <div id="dev-frontend" style={cardStyle}>
             <h2 style={h2Style}>3. Frontend Codebase Breakdown (React + Vite)</h2>
             <p style={pStyle}>
-              The presentation layer is located within the <code>/frontend</code> directory. The application was scaffolded using Vite rather than Create-React-App, resulting in vastly superior hot-module-reloading speeds during development and heavily optimized, minified production builds.
+              The presentation layer lives in <code style={codeStyle}>/frontend</code>. Built with React 18 and Vite 5, it compiles into static HTML, CSS, and JavaScript assets served by Nginx in production.
             </p>
             <h3 style={h3Style}>Crucial Directory Structures:</h3>
             <ul style={ulStyle}>
-              <li style={liStyle}><strong><code>src/pages/</code>:</strong> This directory contains the massive, full-screen view components. When the user clicks a major tab in the sidebar (like Dashboard, People, or Loans), they are loading an entire file from this directory.</li>
-              <li style={liStyle}><strong><code>src/components/</code>:</strong> This directory holds small, modular, and reusable UI chunks. The persistent sidebar (<code>Layout.jsx</code>) and specific modal popups are housed here to prevent code duplication across pages.</li>
-              <li style={liStyle}><strong><code>src/utils/api.js</code>:</strong> <em>This is arguably the most important file in the frontend.</em> It houses the centralized Axios instance configuration. It rigidly defines the <code>baseURL</code> as <code>/api</code>. Because this path is relative, React inherently knows to bounce all database requests back to whatever domain is hosting it, ensuring Nginx can intercept and route the traffic. Never hardcode <code>localhost:8000</code> here, as it will instantly break the application on mobile devices or cloud servers (CORS errors).</li>
-              <li style={liStyle}><strong><code>src/App.jsx</code>:</strong> The application's master map. It utilizes React-Router-Dom to define the exact URL paths that correspond to specific Page components.</li>
+              <li style={liStyle}><strong><code style={codeStyle}>src/pages/</code>:</strong> Full-screen route views including Dashboard, People, PersonDetail, Loans, LoanDetail, Alerts, BackupRestore, and Help.</li>
+              <li style={liStyle}><strong><code style={codeStyle}>src/components/</code>:</strong> Shared UI components such as <code style={codeStyle}>Layout.jsx</code>, navigation sidebar, alert badges, and reusable modals.</li>
+              <li style={liStyle}><strong><code style={codeStyle}>src/utils/api.js</code>:</strong> Centralized Axios client configured with <code style={codeStyle}>baseURL: '/api'</code> and request/response interceptors that attach the auth token and handle <code style={codeStyle}>401</code> session expiry cleanly across any host or port.</li>
+              <li style={liStyle}><strong><code style={codeStyle}>nginx.spa.conf</code> & <code style={codeStyle}>Dockerfile</code>:</strong> Builds the production <code style={codeStyle}>dist/</code> bundle and configures Nginx with <code style={codeStyle}>try_files $uri $uri/ /index.html</code> so client-side React Router paths reload cleanly.</li>
             </ul>
           </div>
 
           <div id="dev-backend" style={cardStyle}>
-            <h2 style={h2Style}>4. Backend Codebase Breakdown (FastAPI + Python)</h2>
+            <h2 style={h2Style}>4. Backend Codebase Breakdown (FastAPI + Python 3.12)</h2>
             <p style={pStyle}>
-              The backend logic engine is housed within the <code>/backend</code> directory. It is built upon FastAPI, a modern web framework that utilizes Python's asynchronous (async/await) capabilities to handle massive amounts of concurrent requests without locking the main execution thread.
+              The backend engine lives in <code style={codeStyle}>/backend</code> and runs on Python 3.12 with FastAPI, SQLAlchemy 2.0, Pydantic 2, PyJWT, and Alembic.
             </p>
-            <h3 style={h3Style}>The Triad Architecture:</h3>
+            <h3 style={h3Style}>The Core Layers:</h3>
             <ul style={ulStyle}>
-              <li style={liStyle}><strong>Models (<code>models.py</code>):</strong> This file dictates the absolute physical structure of the PostgreSQL database. It uses SQLAlchemy classes to define the exact tables, columns, data types (Integer, String, Float), and the critical Foreign Key relationships connecting Loans to People. If you ever need to add a new tracking metric (like "borrower_credit_score"), you must first declare the column here.</li>
-              <li style={liStyle}><strong>Schemas (<code>schemas.py</code>):</strong> While Models handle the database, Schemas handle the network layer. Built with Pydantic, these files act as aggressive security bouncers. They validate the shape and type of all incoming JSON payloads from the frontend. This complete separation of concerns ensures that bad data can never even reach the database logic.</li>
-              <li style={liStyle}><strong>Routers (<code>api/</code> Directory):</strong> These are the execution endpoints. Files like <code>api/loans.py</code> or <code>api/people.py</code> contain the actual Python functions that are triggered when a specific URL receives a request. They accept validated data from the Schemas, process the business logic (calculating EMIs or checking late penalties), and interact with the Models to save the results.</li>
+              <li style={liStyle}><strong>Models (<code style={codeStyle}>app/models/</code>):</strong> Individual SQLAlchemy model modules (<code style={codeStyle}>person.py</code>, <code style={codeStyle}>loan.py</code>, <code style={codeStyle}>loan_fee.py</code>, <code style={codeStyle}>payment.py</code>, <code style={codeStyle}>interest_ledger.py</code>, <code style={codeStyle}>attachment.py</code>, <code style={codeStyle}>alert.py</code>, <code style={codeStyle}>audit_log.py</code>, <code style={codeStyle}>target.py</code>) imported centrally in <code style={codeStyle}>app/models/__init__.py</code> so SQLAlchemy mappers are always registered in FastAPI, Alembic, and the worker.</li>
+              <li style={liStyle}><strong>Schemas (<code style={codeStyle}>app/schemas/</code>):</strong> Pydantic v2 request/response models enforcing strict input validation, enum checks, and clean serialization.</li>
+              <li style={liStyle}><strong>Routers & Services (<code style={codeStyle}>app/api/</code> & <code style={codeStyle}>app/services/</code>):</strong> FastAPI routers delegate business logic (amortization schedules, pre-close quotes, payment recalculations, Unicode PDF/XLSX/TXT statements, magic-byte attachment checks, and atomic backups/restores) to dedicated service modules.</li>
             </ul>
           </div>
 
           <div id="dev-database" style={cardStyle}>
             <h2 style={h2Style}>5. Database Mechanics & Background Worker</h2>
 
-            <h3 style={h3Style}>The Database Initialization Trap (init.sql)</h3>
+            <h3 style={h3Style}>Schema Migrations with Alembic</h3>
             <p style={pStyle}>
-              A massive trap for junior developers involves the database startup sequence. Inside the codebase is a file named <code>backend/migrations/init.sql</code>. This file contains raw SQL commands to build the initial tables. <strong>Crucial Warning:</strong> The official PostgreSQL Docker image is hard-coded to ONLY execute files in the <code>/docker-entrypoint-initdb.d/</code> directory the absolute very first time the container boots up (i.e., when the persistent volume is completely barren and empty).
+              Initial bootstrap SQL scripts in <code style={codeStyle}>/docker-entrypoint-initdb.d/</code> only execute when <code style={codeStyle}>shadowdebt_db</code> initializes an empty volume for the first time. For all ongoing schema changes on an existing database, the project uses <strong>Alembic</strong> migrations rather than destructive volume resets.
             </p>
             <p style={pStyle}>
-              If you modify the Python Models to add a new column, and then modify <code>init.sql</code> to match, simply restarting Docker via <code>docker-compose restart</code> will accomplish absolutely nothing. The database will ignore the modified file. To force the schema update in a live environment, you must: (1) Execute the backup script to save the JSON data, (2) spin down the stack and permanently DESTROY the persistent data volume using <code>docker-compose down -v</code>, (3) spin the stack back up to force Postgres to finally read the new <code>init.sql</code>, and (4) run the restore script to inject your data back into the newly formed tables.
+              After pulling updated backend code or adding a new Alembic revision, apply migrations in place without losing data by running:
             </p>
+            <pre style={preBlockStyle}>docker exec shadowdebt_backend alembic upgrade head</pre>
 
-            <h3 style={h3Style}>The Asynchronous Worker (<code>worker.py</code>)</h3>
+            <h3 style={h3Style}>The Asynchronous Worker (<code style={codeStyle}>shadowdebt_worker</code>)</h3>
             <p style={pStyle}>
-              APIs are inherently reactionary; they only execute code when a user actively clicks a button or sends a network packet. To solve the problem of generating "Late Payment" alerts while the user is logged out or asleep, the system utilizes <code>worker.py</code>. This container bypasses FastAPI entirely. It contains an infinite <code>while True:</code> loop hooked into Python's <code>time.sleep()</code> module. It periodically connects directly to the SQLAlchemy database engine, compares the system clock against all active loan EMI schedules, writes any detected infractions to the Alerts table, and then goes back to sleep.
+              Because HTTP APIs only execute when a client sends a request, <code style={codeStyle}>app/worker.py</code> runs inside <code style={codeStyle}>shadowdebt_worker</code> on a 24-hour cycle (<code style={codeStyle}>time.sleep(86400)</code>). Each cycle opens a SQLAlchemy session, runs <code style={codeStyle}>accrue_interest(db)</code> and <code style={codeStyle}>generate_alerts(db)</code>, upserts event-keyed alerts for upcoming or overdue EMIs and due dates, auto-dismisses stale alerts on closed loans, and closes the session cleanly.
             </p>
           </div>
 
           <div id="dev-docker" style={cardStyle}>
-            <h2 style={h2Style}>6. DevOps, Bind Mounts & Deployment Traps</h2>
+            <h2 style={h2Style}>6. DevOps, Migrations & Deployment Traps</h2>
             <p style={pStyle}>
-              If you are tasked with migrating this codebase from a local development laptop to a live, internet-facing production server (like AWS or DigitalOcean), you must strictly adhere to the following DevOps rules, or the application will immediately crash upon deployment.
+              When deploying or upgrading the <code style={codeStyle}>shadowdebt_*</code> stack, keep these operational rules in mind:
             </p>
 
-            <h3 style={h3Style}>Trap 1: The `.env` Secrets Omission</h3>
+            <h3 style={h3Style}>Trap 1: Missing or Weak <code style={codeStyle}>.env</code> Secrets</h3>
             <p style={pStyle}>
-              For absolute security, database passwords, JWT secret keys, and API credentials are stored in a file named <code>.env</code>. The <code>.gitignore</code> file is explicitly programmed to prevent this file from ever being uploaded to GitHub. Therefore, when you clone the repository onto a fresh production server, the code will instantly crash because it lacks credentials. You MUST manually execute <code>cp .env.example .env</code> and inject strong, production-ready passwords before executing the Docker startup commands.
+              Database credentials, <code style={codeStyle}>JWT_SECRET_KEY</code>, and admin password hashes are loaded from <code style={codeStyle}>.env</code> (which is excluded from Git). Before starting the stack on a new host, copy <code style={codeStyle}>.env.example</code> to <code style={codeStyle}>.env</code> and configure strong secrets.
             </p>
 
-            <h3 style={h3Style}>Trap 2: Port Collisions</h3>
+            <h3 style={h3Style}>Trap 2: Host Port Collisions (<code style={codeStyle}>54316</code>)</h3>
             <p style={pStyle}>
-              The <code>docker-compose.yml</code> file binds the internal PostgreSQL container to the host machine's port 5432. If your production server is already running an instance of PostgreSQL at the operating system level, Docker will throw a fatal <em>"Bind for 0.0.0.0:5432 failed: port is already allocated"</em> error. You must edit the compose file and shift the external mapping (the left side of the colon) to a free port, such as <code>5433:5432</code>, to resolve the conflict.
+              <code style={codeStyle}>shadowdebt_nginx</code> publishes port <code style={codeStyle}>54316:80</code> on the host. If port <code style={codeStyle}>54316</code> is already bound by another service on your server, update the host-side port mapping in <code style={codeStyle}>docker-compose.yml</code> and reload the stack.
             </p>
 
-            <h3 style={h3Style}>Trap 3: Development Bind Mounts vs Production Images</h3>
+            <h3 style={h3Style}>Trap 3: Rebuilding Production Images & Running Alembic</h3>
             <p style={pStyle}>
-              In the compose file, you will notice volume definitions mapping local host directories directly into the containers (e.g., <code>- ./backend:/app</code>). This architecture is a double-edged sword. During development, it is incredible; any change you type in your local code editor instantly overwrites the container's code, triggering a live-reload without needing to rebuild the image.
-            </p>
-            <p style={pStyle}>
-              However, <strong>deploying these bind mounts to production is catastrophic.</strong> If the host directory is empty upon initial clone, it will completely overwrite and erase the fully built application residing inside the container's <code>/app</code> folder. Before deploying to production, you MUST comment out all source-code bind mounts within the <code>docker-compose.yml</code> file. This forces the container to execute relying purely on the secure, immutable application code that was baked into the image during the <code>docker build</code> phase. The only volumes that should remain active in production are the persistent <code>postgres_data</code>, <code>uploads</code>, and <code>backups</code> directories.
+              Both <code style={codeStyle}>shadowdebt_backend</code> (Python 3.12 + Uvicorn + <code style={codeStyle}>fonts-dejavu-core</code>) and <code style={codeStyle}>shadowdebt_frontend</code> (multi-stage Vite build served by Nginx) bake application code into immutable Docker images at build time. Whenever frontend or backend code changes, rebuild the images (<code style={codeStyle}>docker compose up -d --build</code>) and run <code style={codeStyle}>docker exec shadowdebt_backend alembic upgrade head</code>—never run <code style={codeStyle}>docker compose down -v</code> unless you intentionally want to wipe <code style={codeStyle}>postgres_data</code>, <code style={codeStyle}>uploads</code>, and <code style={codeStyle}>backups</code>.
             </p>
           </div>
         </div>

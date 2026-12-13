@@ -1,5 +1,7 @@
+import io
 import json
 import os
+import zipfile
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, UploadFile
@@ -11,6 +13,7 @@ from app.api.backup import create_backup_snapshot
 from app.config import settings
 from app.database import get_db
 from app.services.recalculation_service import recalculate_loan_state
+from app.utils.files import safe_resolve_upload
 
 router = APIRouter()
 
@@ -100,11 +103,27 @@ async def restore_from_json(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
+    contents = await file.read()
+    uploaded_zip: zipfile.ZipFile | None = None
+    filename = (file.filename or "").lower()
+
     try:
-        contents = await file.read()
-        data = json.loads(contents)
+        if filename.endswith(".zip"):
+            uploaded_zip = zipfile.ZipFile(io.BytesIO(contents))
+            json_members = [
+                m for m in uploaded_zip.namelist()
+                if m.endswith(".json") and "/" not in m
+            ]
+            if not json_members:
+                return JSONResponse(
+                    {"status": "error", "error": "ZIP archive contains no data_*.json file"},
+                    status_code=400,
+                )
+            data = json.loads(uploaded_zip.read(json_members[0]))
+        else:
+            data = json.loads(contents)
     except Exception as e:
-        return JSONResponse({"status": "error", "error": f"Invalid JSON file: {e}"}, status_code=400)
+        return JSONResponse({"status": "error", "error": f"Invalid backup file: {e}"}, status_code=400)
 
     if not isinstance(data, dict):
         return JSONResponse({"status": "error", "error": "Backup root must be a JSON object"}, status_code=400)
@@ -157,51 +176,79 @@ async def restore_from_json(
 
     results = {}
     try:
-        # Disable triggers for this transaction ONLY (#3); auto-resets on commit/rollback
-        db.execute(text("SET LOCAL session_replication_role = 'replica'"))
+        used_manual_trigger_disable = False
+        sp = db.begin_nested()
+        try:
+            db.execute(text("SET LOCAL session_replication_role = 'replica'"))
+            sp.commit()
+        except Exception:
+            sp.rollback()
+            db.execute(text("ALTER TABLE loans DISABLE TRIGGER trg_audit_loans"))
+            used_manual_trigger_disable = True
 
-        # Clear existing tables inside the same transaction (NO commit yet!)
-        for tbl in DELETE_ORDER:
-            db.execute(text(f"DELETE FROM {tbl}"))
+        try:
+            # Clear existing tables inside the same transaction (NO commit yet!)
+            for tbl in DELETE_ORDER:
+                db.execute(text(f"DELETE FROM {tbl}"))
 
-        # Restore tables dynamically with ALL columns (#2)
-        for tbl in ("persons", "loans", "payments", "loan_fees", "attachments", "alerts", "audit_log"):
-            rows = data.get(tbl, [])
-            if tbl in ("alerts", "audit_log"):
-                rows = [r for r in rows if r.get("loan_id") in loan_ids]
-            cols = _table_columns(db, tbl)
-            cnt = _insert_rows(db, tbl, rows, cols)
-            results[tbl] = {"status": "ok", "count": cnt}
+            # Restore tables dynamically with ALL columns (#2)
+            for tbl in ("persons", "loans", "payments", "loan_fees", "attachments", "alerts", "audit_log"):
+                rows = data.get(tbl, [])
+                if tbl in ("alerts", "audit_log"):
+                    rows = [r for r in rows if r.get("loan_id") in loan_ids]
+                cols = _table_columns(db, tbl)
+                cnt = _insert_rows(db, tbl, rows, cols)
+                results[tbl] = {"status": "ok", "count": cnt}
 
-        # Restore targets (filter orphaned loan targets)
-        valid_targets = [
-            t for t in data.get("targets", [])
-            if t.get("scope") != "loan" or t.get("loan_id") in loan_ids
-        ]
-        target_cnt = _insert_rows(db, "targets", valid_targets, _table_columns(db, "targets"))
-        results["targets"] = {"status": "ok", "count": target_cnt}
+            # Restore targets (filter orphaned loan targets)
+            valid_targets = [
+                t for t in data.get("targets", [])
+                if t.get("scope") != "loan" or t.get("loan_id") in loan_ids
+            ]
+            target_cnt = _insert_rows(db, "targets", valid_targets, _table_columns(db, "targets"))
+            results["targets"] = {"status": "ok", "count": target_cnt}
 
-        # Restore app_settings if present
-        settings_cnt = 0
-        for s in data.get("app_settings", []):
-            if s.get("key") is not None:
-                db.execute(
-                    text(
-                        "INSERT INTO app_settings (key, value, updated_at) "
-                        "VALUES (:k, :v, NOW()) "
-                        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
-                    ),
-                    {"k": s["key"], "v": s.get("value")},
-                )
-                settings_cnt += 1
-        results["app_settings"] = {"status": "ok", "count": settings_cnt}
+            # Restore app_settings if present
+            settings_cnt = 0
+            for s in data.get("app_settings", []):
+                if s.get("key") is not None:
+                    db.execute(
+                        text(
+                            "INSERT INTO app_settings (key, value, updated_at) "
+                            "VALUES (:k, :v, NOW()) "
+                            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+                        ),
+                        {"k": s["key"], "v": s.get("value")},
+                    )
+                    settings_cnt += 1
+            results["app_settings"] = {"status": "ok", "count": settings_cnt}
 
-        # Rebuild interest ledger & balances for every restored loan inside the same transaction (#3)
-        for lid in loan_ids:
-            recalculate_loan_state(db, str(lid), commit=False)
+            # Rebuild interest ledger & balances for every restored loan inside the same transaction (#3)
+            for lid in loan_ids:
+                recalculate_loan_state(db, str(lid), commit=False)
+        finally:
+            if used_manual_trigger_disable:
+                db.execute(text("ALTER TABLE loans ENABLE TRIGGER trg_audit_loans"))
 
         # Single atomic commit at the very end (#1)
         db.commit()
+
+        files_restored = 0
+        if uploaded_zip is not None:
+            for member in uploaded_zip.infolist():
+                if member.is_dir() or not member.filename.startswith("uploads/"):
+                    continue
+                rel = member.filename[len("uploads/"):]
+                if not rel:
+                    continue
+                try:
+                    dest = safe_resolve_upload(settings.UPLOAD_DIR, rel)
+                except ValueError:
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with uploaded_zip.open(member) as src, open(dest, "wb") as dst:
+                    dst.write(src.read())
+                files_restored += 1
 
         return JSONResponse({
             "status": "ok",
@@ -215,6 +262,7 @@ async def restore_from_json(
                 "loan_fees": results["loan_fees"]["count"],
                 "targets": results["targets"]["count"],
                 "audit_logs": results["audit_log"]["count"],
+                "files_restored": files_restored,
             },
         })
     except Exception as e:
@@ -227,30 +275,3 @@ async def restore_from_json(
             },
             status_code=500,
         )
-
-
-@router.get("/backups")
-def list_backups():
-    backup_root = settings.BACKUP_DIR
-    if not os.path.exists(backup_root):
-        return []
-    backups = []
-    for name in sorted(os.listdir(backup_root), reverse=True):
-        full = os.path.join(backup_root, name)
-        if os.path.isdir(full) and (name.startswith("backup_") or name.startswith("pre_restore_")):
-            files = []
-            size = 0
-            for dp, _, fs in os.walk(full):
-                for f in fs:
-                    fp = os.path.join(dp, f)
-                    sz = os.path.getsize(fp)
-                    size += sz
-                    files.append({"name": f, "size_kb": round(sz / 1024, 1)})
-            backups.append({
-                "name": name,
-                "created": name.replace("backup_", "").replace("pre_restore_", ""),
-                "size_kb": round(size / 1024, 1),
-                "files": files,
-                "path": full,
-            })
-    return backups

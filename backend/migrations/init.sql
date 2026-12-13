@@ -58,12 +58,12 @@ CREATE TABLE loans (
     -- Direction & amount
     direction       loan_direction NOT NULL,
     principal       NUMERIC(15,2)  NOT NULL CHECK (principal > 0),
-    currency        CHAR(3)        NOT NULL DEFAULT 'EUR',  -- ISO 4217
+    currency        CHAR(3)        NOT NULL DEFAULT 'INR',  -- ISO 4217
 
     -- Interest
     interest_rate   NUMERIC(8,4)   NOT NULL DEFAULT 0        CHECK (interest_rate >= 0),
     interest_type   interest_type  NOT NULL DEFAULT 'simple',
-    interest_period interest_period NOT NULL DEFAULT 'monthly',
+    interest_period interest_period NOT NULL DEFAULT 'yearly',
 
     -- Dates
     date_issued     DATE           NOT NULL DEFAULT CURRENT_DATE,
@@ -233,95 +233,6 @@ CREATE TRIGGER trg_payments_updated_at
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ─────────────────────────────────────────────
---  TRIGGER FUNCTION: recalculate loan totals
---  Fires after INSERT/UPDATE/DELETE on payments
---  Updates loans.total_paid and loans.balance_due
--- ─────────────────────────────────────────────
-
-CREATE OR REPLACE FUNCTION recalculate_loan_totals()
-RETURNS TRIGGER AS $$
-DECLARE
-    v_loan_id        UUID;
-    v_principal      NUMERIC(15,2);
-    v_total_paid     NUMERIC(15,2);
-    v_total_interest NUMERIC(15,2);
-    v_new_status     loan_status;
-    v_due_date       DATE;
-    v_current_status loan_status;
-BEGIN
-    -- Determine which loan to update
-    IF TG_OP = 'DELETE' THEN
-        v_loan_id := OLD.loan_id;
-    ELSE
-        v_loan_id := NEW.loan_id;
-    END IF;
-
-    -- Sum all payments for this loan
-    SELECT COALESCE(SUM(amount), 0)
-    INTO v_total_paid
-    FROM payments
-    WHERE loan_id = v_loan_id;
-
-    -- Sum all accrued interest
-    SELECT COALESCE(SUM(interest_accrued), 0)
-    INTO v_total_interest
-    FROM interest_ledger
-    WHERE loan_id = v_loan_id;
-
-    -- Get loan details
-    SELECT principal, due_date, status
-    INTO v_principal, v_due_date, v_current_status
-    FROM loans
-    WHERE id = v_loan_id;
-
-    -- Do not auto-change cancelled loans
-    IF v_current_status = 'cancelled' THEN
-        RETURN COALESCE(NEW, OLD);
-    END IF;
-
-    -- Determine new status
-    IF v_total_paid >= (v_principal + v_total_interest) THEN
-        v_new_status := 'settled';
-    ELSIF v_total_paid > 0 THEN
-        IF v_due_date IS NOT NULL AND v_due_date < CURRENT_DATE THEN
-            v_new_status := 'overdue';
-        ELSE
-            v_new_status := 'partial';
-        END IF;
-    ELSE
-        IF v_due_date IS NOT NULL AND v_due_date < CURRENT_DATE THEN
-            v_new_status := 'overdue';
-        ELSE
-            v_new_status := 'active';
-        END IF;
-    END IF;
-
-    -- Update the loan row
-    UPDATE loans
-    SET
-        total_paid     = v_total_paid,
-        total_interest = v_total_interest,
-        balance_due    = GREATEST(0, (v_principal + v_total_interest) - v_total_paid),
-        status         = v_new_status
-    WHERE id = v_loan_id;
-
-    RETURN COALESCE(NEW, OLD);
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_recalc_on_payment_insert
-    AFTER INSERT ON payments
-    FOR EACH ROW EXECUTE FUNCTION recalculate_loan_totals();
-
-CREATE TRIGGER trg_recalc_on_payment_update
-    AFTER UPDATE ON payments
-    FOR EACH ROW EXECUTE FUNCTION recalculate_loan_totals();
-
-CREATE TRIGGER trg_recalc_on_payment_delete
-    AFTER DELETE ON payments
-    FOR EACH ROW EXECUTE FUNCTION recalculate_loan_totals();
-
--- ─────────────────────────────────────────────
 --  TRIGGER FUNCTION: auto audit log on loan changes
 -- ─────────────────────────────────────────────
 
@@ -365,34 +276,6 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_audit_loans
     AFTER INSERT OR UPDATE ON loans
     FOR EACH ROW EXECUTE FUNCTION audit_loan_changes();
-
--- ─────────────────────────────────────────────
---  TRIGGER FUNCTION: audit log on payment events
--- ─────────────────────────────────────────────
-
-CREATE OR REPLACE FUNCTION audit_payment_changes()
-RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        INSERT INTO audit_log (loan_id, action, description)
-        VALUES (NEW.loan_id, 'payment_added',
-            'Payment of ' || NEW.amount || ' recorded via ' || NEW.method || ' on ' || NEW.payment_date);
-    ELSIF TG_OP = 'UPDATE' THEN
-        INSERT INTO audit_log (loan_id, action, description)
-        VALUES (NEW.loan_id, 'payment_updated',
-            'Payment updated: ' || OLD.amount || ' → ' || NEW.amount);
-    ELSIF TG_OP = 'DELETE' THEN
-        INSERT INTO audit_log (loan_id, action, description)
-        VALUES (OLD.loan_id, 'payment_deleted',
-            'Payment of ' || OLD.amount || ' on ' || OLD.payment_date || ' deleted');
-    END IF;
-    RETURN COALESCE(NEW, OLD);
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_audit_payments
-    AFTER INSERT OR UPDATE OR DELETE ON payments
-    FOR EACH ROW EXECUTE FUNCTION audit_payment_changes();
 
 -- ─────────────────────────────────────────────
 --  VIEWS

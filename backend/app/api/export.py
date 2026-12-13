@@ -13,6 +13,19 @@ from app.models.payment import Payment
 
 router = APIRouter()
 
+FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _safe_csv_cell(val):
+    if isinstance(val, str) and val:
+        if val[0] in FORMULA_TRIGGERS or val.lstrip()[:1] in ("=", "+", "-", "@"):
+            return f"'{val}"
+    return val
+
+
+def _safe_row(values):
+    return [_safe_csv_cell(v) for v in values]
+
 
 # ── Export all loans to CSV ───────────────────
 @router.get("/loans/csv")
@@ -22,24 +35,24 @@ def export_loans_csv(db: Session = Depends(get_db)):
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
-        'Person', 'Direction', 'Principal', 'Currency', 'Interest Rate',
-        'Interest Type', 'Period', 'Date Issued', 'Due Date', 'Status',
-        'Total Paid', 'Total Interest', 'Balance Due', 'Purpose', 'Days Overdue'
+        "Person", "Direction", "Principal", "Currency", "Interest Rate",
+        "Interest Type", "Period", "Date Issued", "Due Date", "Status",
+        "Total Paid", "Total Interest", "Balance Due", "Purpose", "Days Overdue",
     ])
     for r in rows:
-        writer.writerow([
-            r['person_name'], r['direction'], r['principal'], r['currency'],
-            r['interest_rate'], r['interest_type'], r['interest_period'],
-            r['date_issued'], r['due_date'], r['status'],
-            r['total_paid'], r['total_interest'], r['balance_due'],
-            r['purpose'] or '', r['days_overdue'] or 0
-        ])
+        writer.writerow(_safe_row([
+            r["person_name"], r["direction"], r["principal"], r["currency"],
+            r["interest_rate"], r["interest_type"], r["interest_period"],
+            r["date_issued"], r["due_date"], r["status"],
+            r["total_paid"], r["total_interest"], r["balance_due"],
+            r["purpose"] or "", r["days_overdue"] or 0,
+        ]))
 
     output.seek(0)
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=loans_export.csv"}
+        headers={"Content-Disposition": "attachment; filename=loans_export.csv"},
     )
 
 
@@ -50,81 +63,26 @@ def export_payments_csv(loan_id: UUID, db: Session = Depends(get_db)):
     if not loan:
         return PlainTextResponse("Loan not found", status_code=404)
 
-    payments = db.query(Payment).filter(Payment.loan_id == loan_id)\
-        .order_by(Payment.payment_date).all()
+    payments = (
+        db.query(Payment)
+        .filter(Payment.loan_id == loan_id)
+        .order_by(Payment.payment_date)
+        .all()
+    )
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(['Date', 'Amount', 'Currency', 'Method', 'Reference', 'Notes'])
+    writer.writerow(["Date", "Amount", "Currency", "Method", "Reference", "Notes"])
     for p in payments:
-        writer.writerow([
+        method_str = p.method.value if hasattr(p.method, "value") else str(p.method)
+        writer.writerow(_safe_row([
             p.payment_date, p.amount, loan.currency,
-            p.method, p.reference or '', p.notes or ''
-        ])
+            method_str, p.reference or "", p.notes or "",
+        ]))
 
     output.seek(0)
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=payments_{loan_id}.csv"}
-    )
-
-
-# ── Loan statement as text ────────────────────
-@router.get("/loans/{loan_id}/statement")
-def loan_statement(loan_id: UUID, db: Session = Depends(get_db)):
-    loan = db.execute(
-        text("SELECT * FROM v_loan_summary WHERE id = :id"),
-        {"id": str(loan_id)}
-    ).mappings().first()
-
-    if not loan:
-        return PlainTextResponse("Loan not found", status_code=404)
-
-    payments = db.query(Payment).filter(Payment.loan_id == loan_id)\
-        .order_by(Payment.payment_date).all()
-
-    lines = [
-        "=" * 55,
-        "         PERSONAL LOAN STATEMENT",
-        "=" * 55,
-        f"Person       : {loan['person_name']}",
-        f"Direction    : {loan['direction'].upper()}",
-        f"Principal    : {loan['currency']} {loan['principal']}",
-        f"Interest     : {loan['interest_rate']}% {loan['interest_type']} ({loan['interest_period']})",
-        f"Date Issued  : {loan['date_issued']}",
-        f"Due Date     : {loan['due_date'] or 'Open-ended'}",
-        f"Status       : {loan['status'].upper()}",
-        f"Purpose      : {loan['purpose'] or '—'}",
-        "-" * 55,
-        f"Total Interest : {loan['currency']} {loan['total_interest']}",
-        f"Total Paid     : {loan['currency']} {loan['total_paid']}",
-        f"Balance Due    : {loan['currency']} {loan['balance_due']}",
-        "-" * 55,
-        f"PAYMENT HISTORY ({len(payments)} payments)",
-        "-" * 55,
-    ]
-
-    if payments:
-        for p in payments:
-            lines.append(
-                f"  {p.payment_date}  {loan['currency']} {p.amount:>10}  "
-                f"{p.method:<16}  {p.reference or ''}"
-            )
-    else:
-        lines.append("  No payments recorded yet.")
-
-    if loan['days_overdue']:
-        lines += [
-            "-" * 55,
-            f"⚠️  OVERDUE BY {loan['days_overdue']} DAYS",
-        ]
-
-    lines += ["=" * 55, "Generated by Personal Loan Tracker", "=" * 55]
-
-    content = "\n".join(lines)
-    return StreamingResponse(
-        iter([content]),
-        media_type="text/plain",
-        headers={"Content-Disposition": f"attachment; filename=statement_{loan_id}.txt"}
+        headers={"Content-Disposition": f"attachment; filename=payments_{loan_id}.csv"},
     )

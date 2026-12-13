@@ -45,7 +45,3 @@ Thumbs.db
 .idea/
 gemini_dump.py
 
-# -----------------------------
-# 6. ACCIDENTAL FOLDERS
-# -----------------------------
-{backend/

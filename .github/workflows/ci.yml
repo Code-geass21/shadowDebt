@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shadow_user
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: shadowdebt
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://shadow_user:ci_test_password@localhost:5432/shadowdebt
+      SECRET_KEY: ci_test_secret_key_that_is_over_32_characters_long
+      ENVIRONMENT: test
+      TZ: Asia/Kolkata
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Apply base SQL migrations
+        env:
+          PGPASSWORD: ci_test_password
+        run: |
+          for f in \
+            backend/migrations/init.sql \
+            backend/migrations/002_targets.sql \
+            backend/migrations/003_advanced_loans.sql \
+            backend/migrations/004_schema_sync.sql \
+            backend/migrations/006_app_settings.sql \
+            backend/migrations/007_defaulted_status.sql \
+            backend/migrations/008_auth_system.sql \
+            backend/migrations/009_single_money_engine.sql; do
+            psql -h localhost -U shadow_user -d shadowdebt -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Run Alembic migrations
+        working-directory: backend
+        run: alembic upgrade head
+
+      - name: Run pytest suite
+        working-directory: backend
+        run: pytest -v
+
+  frontend-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install & build frontend
+        working-directory: frontend
+        run: |
+          npm install --include=dev --no-audit --no-fund
+          npm run build

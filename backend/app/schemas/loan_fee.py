@@ -1,28 +1,42 @@
-from pydantic import BaseModel
+from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 from uuid import UUID
-from datetime import datetime
+
+from pydantic import BaseModel, Field
+
 from app.models.loan_fee import FeeStatus
+
 
 class LoanFeeBase(BaseModel):
     loan_id: UUID
-    fee_name: str
-    amount: float
+    fee_name: str = Field(..., min_length=1, max_length=100)
+    amount: Decimal = Field(..., gt=0, max_digits=15, decimal_places=2)
     status: FeeStatus = FeeStatus.pending
-    # <--- NEW PHASE 3: TAX FIELDS --->
-    tax_rate: Optional[float] = 0.0
-    tax_amount: Optional[float] = 0.0
-    created_at: Optional[datetime] = None  # <--- THE FIX: Allow historical timestamps
+    tax_rate: Optional[Decimal] = Field(
+        default=Decimal("0"), ge=0, le=100, max_digits=5, decimal_places=2
+    )
+    tax_amount: Optional[Decimal] = Field(
+        default=Decimal("0"), ge=0, max_digits=15, decimal_places=2
+    )
+    created_at: Optional[datetime] = None
+
 
 class LoanFeeCreate(LoanFeeBase):
     pass
 
+
 class LoanFeeUpdate(BaseModel):
-    fee_name: Optional[str] = None
-    amount: Optional[float] = None
+    fee_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    amount: Optional[Decimal] = Field(default=None, gt=0, max_digits=15, decimal_places=2)
     status: Optional[FeeStatus] = None
-    tax_rate: Optional[float] = None
-    tax_amount: Optional[float] = None
+    tax_rate: Optional[Decimal] = Field(
+        default=None, ge=0, le=100, max_digits=5, decimal_places=2
+    )
+    tax_amount: Optional[Decimal] = Field(
+        default=None, ge=0, max_digits=15, decimal_places=2
+    )
+
 
 class LoanFeeResponse(LoanFeeBase):
     id: UUID

@@ -1,22 +1,40 @@
 import React, { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import {
-  getLoan, getLoanPayments, getLoanAttachments,
+import api, {
+  getLoan, getLoanSchedule, getLoanPayments, getLoanAttachments,
   getLoanInterest, getLoanAudit, getLoanAlerts,
   createPayment, deletePayment, uploadAttachment,
-  deleteAttachment, deleteLoan, cancelLoan,writeOffLoan,
+  deleteAttachment, deleteLoan, cancelLoan, writeOffLoan,
   getLoanTarget, createTarget, updateLoan,
-  getLoanFees, createLoanFee, deleteLoanFee, dismissAlert
+  getLoanFees, createLoanFee, deleteLoanFee, dismissAlert,
+  getPrecloseQuote, precloseLoan
 } from '../utils/api'
-import { formatCurrency, formatDate, formatDateTime, statusColor, directionColor } from '../utils/format'
+import { formatCurrency, formatDate, statusColor, directionColor, sumMoney } from '../utils/format'
 import { ArrowLeft, Plus, Trash2, Upload, XCircle, AlertTriangle } from 'lucide-react'
-import { exportLoanStatement, exportPaymentsCSV } from '../utils/export'
+
+const getTodayLocal = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const makeFreshPreCloseForm = () => ({
+  penalty: '',
+  tax_rate: '',
+  method: 'bank_transfer',
+  date: getTodayLocal(),
+})
+
+const calcApr = (rate, period) => {
+  const r = parseFloat(rate) || 0
+  const mult = { daily: 365, weekly: 52, monthly: 12, yearly: 1 }[period] || 1
+  return (r * mult).toFixed(2)
+}
 
 const EMPTY_PAYMENT = {
-  amount: '', payment_date: new Date().toISOString().split('T')[0],
+  amount: '', payment_date: getTodayLocal(),
   method: 'cash', reference: '', notes: '', tax_rate: '',
-  is_manual: false, principal_component: '', interest_component: '', tax_amount: ''
+  is_manual: false, principal_component: '', interest_component: '', fee_component: '', tax_amount: ''
 }
 const EMPTY_FEE = { fee_name: 'Appraisal Fee', amount: '', status: 'pending', tax_rate: '' }
 
@@ -24,6 +42,7 @@ export default function LoanDetail() {
   const { id }       = useParams()
   const navigate     = useNavigate()
   const [loan, setLoan]             = useState(null)
+  const [scheduleData, setScheduleData] = useState(null)
   const [payments, setPayments]     = useState([])
   const [attachments, setAttachments] = useState([])
   const [interest, setInterest]     = useState([])
@@ -46,42 +65,86 @@ export default function LoanDetail() {
   const [editForm, setEditForm] = useState({})
   const [savingEdit, setSavingEdit] = useState(false)
 
-  const [preCloseModal, setPreCloseModal] = useState(false)
-  const [preCloseForm, setPreCloseForm]   = useState({
-    penalty: '', tax_rate: '', method: 'bank_transfer', date: new Date().toISOString().split('T')[0]
-  })
+  const [preCloseModal, setPreCloseModal]     = useState(false)
+  const [preCloseForm, setPreCloseForm]       = useState(makeFreshPreCloseForm)
+  const [preCloseQuote, setPreCloseQuote]     = useState(null)
+  const [preCloseLoading, setPreCloseLoading] = useState(false)
+  const [preCloseError, setPreCloseError]     = useState(null)
 
-  // --- NEW: Alert Dismissal Logic ---
+  const openPreCloseModal = () => {
+    setPreCloseForm(makeFreshPreCloseForm())
+    setPreCloseQuote(null)
+    setPreCloseError(null)
+    setPreCloseModal(true)
+  }
+
   const handleDismissAlert = async (alertId) => {
     try {
-      await dismissAlert(alertId);
-      setAlerts(alerts.filter(a => a.id !== alertId)); // Instantly remove from screen
-      toast.success('Alert dismissed');
-    } catch (e) {
-      toast.error('Failed to dismiss alert');
+      await dismissAlert(alertId)
+      setAlerts(alerts.filter(a => a.id !== alertId))
+      toast.success('Alert dismissed')
+    } catch {
+      toast.error('Failed to dismiss alert')
     }
   }
-  // ----------------------------------
 
   const load = () => {
     setLoading(true)
     Promise.all([
-      getLoan(id), getLoanPayments(id), getLoanAttachments(id),
+      getLoan(id), getLoanSchedule(id), getLoanPayments(id), getLoanAttachments(id),
       getLoanInterest(id), getLoanAudit(id), getLoanAlerts(id),
       getLoanTarget(id), getLoanFees(id)
-    ]).then(([l, p, a, i, au, al, tg, f]) => {
-      setLoan(l.data); setPayments(p.data); setAttachments(a.data);
-      setInterest(i.data); setAudit(au.data); setAlerts(al.data);
-      setLoanTarget(tg.data); setFees(f.data);
-
-      console.log("ALERTS FROM BACKEND:", al.data); // <--- ADD THIS ONE LINE
-
-
+    ]).then(([l, sc, p, a, i, au, al, tg, f]) => {
+      setLoan(l.data)
+      setScheduleData(sc.data)
+      setPayments(p.data)
+      setAttachments(a.data)
+      setInterest(i.data)
+      setAudit(au.data)
+      setAlerts(al.data)
+      setLoanTarget(tg.data)
+      setFees(f.data)
     }).catch(() => toast.error('Failed to load loan'))
-    .finally(() => setLoading(false))
+      .finally(() => setLoading(false))
   }
 
   useEffect(() => { load() }, [id])
+
+  useEffect(() => {
+    if (!preCloseModal) return
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(preCloseForm.date)) {
+      setPreCloseQuote(null)
+      setPreCloseError('Select a valid settlement date.')
+      return
+    }
+
+    let cancelled = false
+    setPreCloseLoading(true)
+    setPreCloseError(null)
+
+    getPrecloseQuote(id, {
+      settlement_date: preCloseForm.date,
+      penalty: parseFloat(preCloseForm.penalty) || 0,
+      tax_rate: parseFloat(preCloseForm.tax_rate) || 0,
+    })
+      .then(r => {
+        if (!cancelled) {
+          setPreCloseQuote(r.data)
+          setPreCloseError(null)
+        }
+      })
+      .catch(err => {
+        if (!cancelled) {
+          setPreCloseQuote(null)
+          setPreCloseError(err.response?.data?.detail || 'Could not calculate payoff for this date')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPreCloseLoading(false)
+      })
+
+    return () => { cancelled = true }
+  }, [preCloseModal, preCloseForm.date, preCloseForm.penalty, preCloseForm.tax_rate, id])
 
   const openEditModal = () => {
     setEditForm({
@@ -89,7 +152,7 @@ export default function LoanDetail() {
       principal: loan.principal, currency: loan.currency,
       interest_rate: loan.interest_rate, interest_type: loan.interest_type,
       interest_period: loan.interest_period, date_issued: loan.date_issued,
-      tenure_months: loan.tenure_months || '', // <--- ADD THIS
+      tenure_months: loan.tenure_months || '',
       emi_start_date: loan.emi_start_date || '', due_date: loan.due_date || '',
       purpose: loan.purpose || '', notes: loan.notes || '',
     })
@@ -98,114 +161,112 @@ export default function LoanDetail() {
 
   const saveEdit = async () => {
     setSavingEdit(true)
-    const payload = { ...editForm };
-    payload.principal = parseFloat(payload.principal);
-    payload.interest_rate = parseFloat(payload.interest_rate) || 0;
-    // <--- ADD THIS --->
-    if (payload.tenure_months) payload.tenure_months = parseInt(payload.tenure_months, 10);
-    else payload.tenure_months = null;
-    if (payload.emi_start_date === '') payload.emi_start_date = null;
-    if (payload.due_date === '') payload.due_date = null;
-    if (payload.purpose === '') payload.purpose = null;
-    if (payload.notes === '') payload.notes = null;
+    const payload = { ...editForm }
+    payload.principal = parseFloat(payload.principal)
+    payload.interest_rate = parseFloat(payload.interest_rate) || 0
+    if (payload.tenure_months) payload.tenure_months = parseInt(payload.tenure_months, 10)
+    else payload.tenure_months = null
+    if (payload.emi_start_date === '') payload.emi_start_date = null
+    if (payload.due_date === '') payload.due_date = null
+    if (payload.purpose === '') payload.purpose = null
+    if (payload.notes === '') payload.notes = null
 
     try {
-      await updateLoan(id, payload); toast.success('Loan updated');
-      setEditModal(false); load();
-    } catch (err) { toast.error('Failed to update loan') }
-    finally { setSavingEdit(false) }
+      await updateLoan(id, payload)
+      toast.success('Loan updated')
+      setEditModal(false)
+      load()
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to update loan')
+    } finally {
+      setSavingEdit(false)
+    }
   }
 
   const saveTarget = async () => {
-    setSavingTarget(true);
+    setSavingTarget(true)
     try {
       await createTarget({
         scope: 'loan',
         loan_id: id,
         monthly_amount: parseFloat(targetAmount),
         currency: loan.currency
-      });
-      toast.success('Monthly target set for this loan');
-      setTargetModal(false);
-      load(); // Reloads the page to fetch the new target progress
+      })
+      toast.success('Monthly target set for this loan')
+      setTargetModal(false)
+      load()
     } catch {
-      toast.error('Failed to save target');
+      toast.error('Failed to save target')
     } finally {
-      setSavingTarget(false);
+      setSavingTarget(false)
     }
   }
 
   const handlePreClose = async () => {
-    if (!confirm("Are you sure you want to completely settle and close this loan?")) return;
-    setSaving(true);
+    if (!confirm('Are you sure you want to completely settle and close this loan?')) return
+    setSaving(true)
     try {
-      const penalty = parseFloat(preCloseForm.penalty) || 0;
-      const taxRate = parseFloat(preCloseForm.tax_rate) || 0;
-      const taxAmt  = penalty * (taxRate / 100);
-      const grandTotal = parseFloat(loan.balance_due) + penalty + taxAmt;
-
-      if (penalty > 0) {
-        await createLoanFee({
-          loan_id: id, fee_name: 'Foreclosure / Pre-Closure Charge',
-          amount: penalty, tax_rate: taxRate, status: 'paid'
-        });
-      }
-
-      await createPayment({
-        loan_id: id, amount: grandTotal, payment_date: preCloseForm.date,
-        method: preCloseForm.method, notes: 'Full Settlement & Pre-Closure'
-      });
-
-      toast.success('Loan Successfully Closed!');
-      setPreCloseModal(false); load();
-    } catch (e) { toast.error('Failed to pre-close loan') }
-    finally { setSaving(false) }
+      await precloseLoan(id, {
+        settlement_date: preCloseForm.date,
+        penalty: parseFloat(preCloseForm.penalty) || 0,
+        tax_rate: parseFloat(preCloseForm.tax_rate) || 0,
+        method: preCloseForm.method,
+      })
+      toast.success('Loan Successfully Closed!')
+      setPreCloseModal(false)
+      load()
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'Failed to pre-close loan')
+    } finally {
+      setSaving(false)
+    }
   }
 
-  // ---> PASTE THE NEW FUNCTION EXACTLY HERE <---
   const handleWriteOff = async () => {
-    if (!confirm("Are you sure you want to mark this loan as DEFAULTED? The balance will be frozen as an unrecoverable Bad Debt.")) return;
-    setSaving(true);
+    if (!confirm('Are you sure you want to mark this loan as DEFAULTED? The balance will be frozen as an unrecoverable Bad Debt.')) return
+    setSaving(true)
     try {
-      await writeOffLoan(id);
-      toast.success('Loan marked as defaulted.');
-      load();
-    } catch (e) { toast.error('Failed to mark as defaulted') }
-    finally { setSaving(false) }
+      await writeOffLoan(id)
+      toast.success('Loan marked as defaulted.')
+      load()
+    } catch {
+      toast.error('Failed to mark as defaulted')
+    } finally {
+      setSaving(false)
+    }
   }
-  // ---------------------------------------------
 
   const addFee = async () => {
     if (!feeForm.amount) {
-      alert("WARNING: The amount field is empty!");
-      return;
+      toast.error('Please enter a fee amount.')
+      return
     }
 
-    setSaving(true);
+    setSaving(true)
     try {
       const payload = {
         loan_id: id,
-        fee_name: feeForm.fee_name || "Appraisal Fee",
+        fee_name: feeForm.fee_name || 'Appraisal Fee',
         amount: parseFloat(feeForm.amount),
-        status: feeForm.status || "pending",
+        status: feeForm.status || 'pending',
         tax_rate: parseFloat(feeForm.tax_rate) || 0,
         tax_amount: 0,
         created_at: feeForm.created_at ? `${feeForm.created_at}T12:00:00Z` : undefined
-      };
+      }
 
-      console.log("Sending Fee Data to Backend:", payload);
-      await createLoanFee(payload);
+      await createLoanFee(payload)
 
-      toast.success('Fee successfully added to loan balance!');
-      setFeeModal(false);
-      setFeeForm(EMPTY_FEE);
-      load();
+      toast.success('Fee successfully added to loan balance!')
+      setFeeModal(false)
+      setFeeForm(EMPTY_FEE)
+      load()
     } catch (err) {
-      const backendError = err.response?.data?.detail;
+      const backendError = err.response?.data?.detail
       if (backendError) {
-        alert(`BACKEND SERVER REJECTED IT:\n${JSON.stringify(backendError, null, 2)}`);
+        const detailMsg = typeof backendError === 'string' ? backendError : JSON.stringify(backendError)
+        toast.error(`Failed to add fee: ${detailMsg}`)
       } else {
-        alert(`REACT NETWORK ERROR:\n${err.message}`);
+        toast.error(err.message || 'Failed to add fee')
       }
     } finally {
       setSaving(false)
@@ -214,131 +275,167 @@ export default function LoanDetail() {
 
   const removeFee = async (fid) => {
     if (!confirm('Delete this fee? Your loan balance will be recalculated.')) return
-    try { await deleteLoanFee(fid); toast.success('Fee removed'); load(); }
-    catch { toast.error('Failed to remove fee') }
+    try {
+      await deleteLoanFee(fid)
+      toast.success('Fee removed')
+      load()
+    } catch {
+      toast.error('Failed to remove fee')
+    }
   }
 
   const addPayment = async () => {
     if (!payForm.amount) return toast.error('Enter amount')
     setSaving(true)
-    const payload = { ...payForm, loan_id: id };
-    payload.amount = parseFloat(payload.amount);
+    const payload = { ...payForm, loan_id: id }
+    payload.amount = parseFloat(payload.amount)
 
     if (payload.is_manual) {
-      payload.principal_component = parseFloat(payload.principal_component) || 0;
-      payload.interest_component = parseFloat(payload.interest_component) || 0;
-      payload.tax_amount = parseFloat(payload.tax_amount) || 0;
-      payload.tax_rate = 0;
+      payload.principal_component = parseFloat(payload.principal_component) || 0
+      payload.interest_component = parseFloat(payload.interest_component) || 0
+      payload.fee_component = parseFloat(payload.fee_component) || 0
+      payload.tax_amount = parseFloat(payload.tax_amount) || 0
+      payload.tax_rate = 0
     } else {
-      payload.principal_component = 0;
-      payload.interest_component = 0;
-      payload.tax_amount = 0;
-      payload.tax_rate = parseFloat(payload.tax_rate) || 0;
+      payload.principal_component = 0
+      payload.interest_component = 0
+      payload.fee_component = 0
+      payload.tax_amount = 0
+      payload.tax_rate = parseFloat(payload.tax_rate) || 0
     }
 
-    if (payload.reference === '') payload.reference = null;
-    if (payload.notes === '') payload.notes = null;
+    if (payload.reference === '') payload.reference = null
+    if (payload.notes === '') payload.notes = null
 
     try {
-      await createPayment(payload); toast.success('Payment recorded');
-      setPayModal(false); setPayForm(EMPTY_PAYMENT); load();
-    } catch (err) { toast.error('Failed to add payment') }
-    finally { setSaving(false) }
+      await createPayment(payload)
+      toast.success('Payment recorded')
+      setPayModal(false)
+      setPayForm(EMPTY_PAYMENT)
+      load()
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to add payment')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const removePayment = async (pid) => {
     if (!confirm('Delete this payment?')) return
-    try { await deletePayment(pid); toast.success('Payment deleted'); load(); }
-    catch { toast.error('Failed to delete payment') }
+    try {
+      await deletePayment(pid)
+      toast.success('Payment deleted')
+      load()
+    } catch {
+      toast.error('Failed to delete payment')
+    }
   }
 
   const handleUpload = async (e) => {
-    const file = e.target.files[0]; if (!file) return;
+    const file = e.target.files[0]
+    if (!file) return
     setUploading(true)
     try {
-      const fd = new FormData(); fd.append('file', file);
-      await uploadAttachment(id, fd); toast.success('File uploaded'); load();
-    } catch { toast.error('Upload failed') }
-    finally { setUploading(false); e.target.value = '' }
+      const fd = new FormData()
+      fd.append('file', file)
+      await uploadAttachment(id, fd)
+      toast.success('File uploaded')
+      load()
+    } catch {
+      toast.error('Upload failed')
+    } finally {
+      setUploading(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleDownloadAttachment = async (attachment) => {
+    try {
+      const res = await api.get(`/attachments/${attachment.id}/download`, { responseType: 'blob' })
+      const url = window.URL.createObjectURL(res.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.setAttribute('download', attachment.original_name || 'document')
+      document.body.appendChild(link)
+      link.click()
+      link.parentNode.removeChild(link)
+      window.URL.revokeObjectURL(url)
+    } catch {
+      toast.error('Failed to download attachment')
+    }
   }
 
   const removeAttachment = async (aid) => {
     if (!confirm('Delete this attachment?')) return
-    try { await deleteAttachment(aid); toast.success('Attachment deleted'); load(); }
-    catch { toast.error('Failed to delete attachment') }
+    try {
+      await deleteAttachment(aid)
+      toast.success('Attachment deleted')
+      load()
+    } catch {
+      toast.error('Failed to delete attachment')
+    }
   }
 
   const remove = async () => {
     if (!confirm('Delete this entire loan? This cannot be undone.')) return
-    try { await deleteLoan(id); toast.success('Loan deleted'); navigate('/loans'); }
-    catch { toast.error('Failed to delete loan') }
+    try {
+      await deleteLoan(id)
+      toast.success('Loan deleted')
+      navigate('/loans')
+    } catch {
+      toast.error('Failed to delete loan')
+    }
   }
 
   const cancel = async () => {
     if (!confirm('Cancel this loan?')) return
-    try { await cancelLoan(id); toast.success('Loan cancelled'); load(); }
-    catch { toast.error('Failed to cancel loan') }
+    try {
+      await cancelLoan(id)
+      toast.success('Loan cancelled')
+      load()
+    } catch {
+      toast.error('Failed to cancel loan')
+    }
   }
 
   const downloadStatement = async (e) => {
-    const format = e.target.value;
-    if (!format) return;
-
+    const format = e.target.value
+    if (!format) return
     try {
-      const response = await fetch(`/api/loans/${id}/statement/download?format=${format}`);
-      const blob = await response.blob();
-
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Loan_Statement.${format}`);
-      document.body.appendChild(link);
-      link.click();
-      link.parentNode.removeChild(link);
-
-      e.target.value = "";
-      load();
-    } catch (error) {
-      console.error("Failed to download statement", error);
-      alert("Error generating statement.");
+      const response = await api.get(`/loans/${id}/statement/download?format=${format}`, {
+        responseType: 'blob',
+      })
+      const url = window.URL.createObjectURL(response.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.setAttribute('download', `Loan_Statement.${format}`)
+      document.body.appendChild(link)
+      link.click()
+      link.parentNode.removeChild(link)
+      window.URL.revokeObjectURL(url)
+      e.target.value = ''
+      load()
+    } catch {
+      toast.error('Failed to download statement')
+      e.target.value = ''
     }
-  };
+  }
 
   if (loading) return <div className="spinner-wrap"><div className="spinner" /></div>
   if (!loan)   return <div className="empty"><div className="empty-text">Loan not found</div></div>
 
-  const paid   = parseFloat(loan.total_paid)
-  const total  = parseFloat(loan.principal) + parseFloat(loan.total_interest)
-  const pct    = total > 0 ? Math.min(100, (paid / total) * 100) : 0
+  const totalPrincipalPaid = sumMoney(payments.map(p => p.principal_component))
+  const totalInterestPaid  = sumMoney(payments.map(p => p.interest_component))
+  const totalTaxPaid = sumMoney([
+    ...payments.map(p => p.tax_amount),
+    ...fees.filter(f => f.status !== 'waived').map(f => f.tax_amount),
+  ])
 
-  // --- NEW: Calculate exact totals from payment history for the UI ---
-  let totalPrincipalPaid = 0;
-  let totalInterestPaid = 0;
-  let totalTaxPaid = 0;
-
-  payments.forEach(p => {
-    totalPrincipalPaid += parseFloat(p.principal_component || 0);
-    totalInterestPaid += parseFloat(p.interest_component || 0);
-    if (p.is_manual) {
-      totalTaxPaid += parseFloat(p.tax_amount || 0);
-    } else if (parseFloat(p.tax_rate || 0) > 0) {
-      totalTaxPaid += parseFloat(p.amount) * (parseFloat(p.tax_rate) / 100);
-    }
-  });
-  // --- NEW FIX: Include GST from Upfront Fees & Penalties! ---
-  fees.forEach(f => {
-    if (parseFloat(f.tax_rate || 0) > 0) {
-      totalTaxPaid += parseFloat(f.amount) * (parseFloat(f.tax_rate) / 100);
-    }
-  });
-  // ------------------------------------------------------------
-
-  const principalProgress = loan.principal > 0 ? Math.min(100, (totalPrincipalPaid / loan.principal) * 100) : 0;
-  // -------------------------------------------------------------------
+  const principalProgress = loan.principal > 0 ? Math.min(100, (totalPrincipalPaid / loan.principal) * 100) : 0
+  const scheduleRows = scheduleData?.schedule || []
 
   return (
     <div>
-      {/* --- NEW: Active Alerts Banner --- */}
       {alerts.length > 0 && (
         <div style={{ marginBottom: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {alerts.map(alert => (
@@ -358,7 +455,6 @@ export default function LoanDetail() {
           ))}
         </div>
       )}
-      {/* --------------------------------- */}
       <div style={{ marginBottom: 20 }}>
         <Link to="/loans" style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-link)', fontSize: 13 }}>
           <ArrowLeft size={14} /> Back to Loans
@@ -383,7 +479,6 @@ export default function LoanDetail() {
               </Link>
               {loan.person_nickname && ` (${loan.person_nickname})`}
             </div>
-            {/* --- NEW: Visual Principal Progress Bar --- */}
             <div style={{ marginTop: 22, width: '100%', maxWidth: 400 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6, fontWeight: 600 }}>
                 <span style={{ color: '#2563eb' }}>Principal Paid: {formatCurrency(totalPrincipalPaid, loan.currency)}</span>
@@ -394,7 +489,6 @@ export default function LoanDetail() {
               </div>
             </div>
 
-            {/* --- NEW: Monthly Goal Progress Bar --- */}
             {loanTarget && (
               <div style={{ marginTop: 16, width: '100%', maxWidth: 400 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6, fontWeight: 600 }}>
@@ -406,68 +500,62 @@ export default function LoanDetail() {
                 </div>
               </div>
             )}
-            {/* ---------------------------------------- */}
           </div>
 
-          {/* ACTION BUTTONS GROUP */}
           <div style={{ display: 'flex', gap: 8 }}>
             {loan.status !== 'cancelled' && loan.status !== 'settled' && loan.status !== 'defaulted' && (
               <>
-                <button className="btn btn-danger btn-sm" onClick={() => setPreCloseModal(true)} style={{ background: '#dc2626', color: 'white', border: 'none' }}>
+                <button className="btn btn-danger btn-sm" onClick={openPreCloseModal} style={{ background: '#dc2626', color: 'white', border: 'none' }}>
                   <AlertTriangle size={13} style={{ marginRight: 4 }} /> Pre-Close Loan
                 </button>
 
-                {/* ---> NEW MARK DEFAULT BUTTON <--- */}
                 <button className="btn btn-sm" onClick={handleWriteOff} style={{ background: '#1e293b', color: '#f8fafc', border: 'none' }}>
                   <XCircle size={13} style={{ marginRight: 4 }} /> Mark Default
                 </button>
 
-                <button className="btn btn-success btn-sm" onClick={() => { setPayForm({...EMPTY_PAYMENT, amount: loan.balance_due}); setPayModal(true); }}>
+                <button className="btn btn-success btn-sm" onClick={() => { setPayForm({ ...EMPTY_PAYMENT, amount: loan.balance_due }); setPayModal(true) }}>
                   <Plus size={13} /> Add Payment
                 </button>
-            </>
-          )}
+              </>
+            )}
 
-          <button className="btn btn-secondary btn-sm" onClick={() => { setTargetAmount(loanTarget?.monthly_amount?.toString() || ''); setTargetModal(true); }}>
-            🎯 Set Target
-          </button>
-          <button className="btn btn-secondary btn-sm" onClick={openEditModal}>✏ Edit Loan</button>
+            <button className="btn btn-secondary btn-sm" onClick={() => { setTargetAmount(loanTarget?.monthly_amount?.toString() || ''); setTargetModal(true) }}>
+              🎯 Set Target
+            </button>
+            <button className="btn btn-secondary btn-sm" onClick={openEditModal}>✏ Edit Loan</button>
 
             <select
-                className="btn btn-secondary btn-sm"
-                onChange={downloadStatement}
-                defaultValue=""
-                style={{ cursor: 'pointer', appearance: 'none', paddingRight: '24px' }}
+              className="btn btn-secondary btn-sm"
+              onChange={downloadStatement}
+              defaultValue=""
+              style={{ cursor: 'pointer', appearance: 'none', paddingRight: '24px' }}
             >
-                <option value="" disabled>📄 Export Statement</option>
-                <option value="pdf">Download as PDF</option>
-                <option value="xlsx">Download as Excel</option>
-                <option value="txt">Download as Text</option>
+              <option value="" disabled>📄 Export Statement</option>
+              <option value="pdf">Download as PDF</option>
+              <option value="xlsx">Download as Excel</option>
+              <option value="txt">Download as Text</option>
             </select>
 
             <button className="btn btn-danger btn-sm" onClick={remove}><Trash2 size={13} /> Delete</button>
           </div>
         </div>
 
-       <div style={{ marginTop: 20, display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 12 }}>
-         {[
-           ['Institution',  loan.institution_type === 'institutional' ? '🏦 Bank/Formal' : '🤝 Informal'],
-           ['Date Issued',  formatDate(loan.date_issued)],
-           ['EMI Start',    loan.emi_start_date ? formatDate(loan.emi_start_date) : '—'],
-           ['Due Date',     loan.due_date ? formatDate(loan.due_date) : 'Open-ended'],
-           // <--- ADD THESE TWO NEW DISPLAY BLOCKS --->
-           ['Tenure',       loan.tenure_months ? `${loan.tenure_months} Months` : 'Flexible'],
-           ['Fixed EMI',    loan.emi_amount ? formatCurrency(loan.emi_amount, loan.currency) : 'N/A'],
-           // ------------------------------------------
-           ['Interest Rate',parseFloat(loan.interest_rate) > 0 ? `${loan.interest_rate}%` : 'None'],
-           ['Period',       loan.interest_period],
-           ['Total Interest Accrued',formatCurrency(loan.total_interest, loan.currency)],
-           ['Total Paid',   formatCurrency(loan.total_paid, loan.currency)],
-           ['Balance Due',  formatCurrency(loan.balance_due, loan.currency)],
-          // 👇 PASTE THESE TWO LINES RIGHT HERE 👇
-           ['Total Interest Paid', formatCurrency(totalInterestPaid, loan.currency)],
-           ['Total Tax / GST Paid', formatCurrency(totalTaxPaid, loan.currency)],
-         ].map(([label, value]) => (
+        <div style={{ marginTop: 20, display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 12 }}>
+          {[
+            ['Institution',  loan.institution_type === 'institutional' ? '🏦 Bank/Formal' : '🤝 Informal'],
+            ['Date Issued',  formatDate(loan.date_issued)],
+            ['EMI Start',    loan.emi_start_date ? formatDate(loan.emi_start_date) : '—'],
+            ['Due Date',     loan.due_date ? formatDate(loan.due_date) : 'Open-ended'],
+            ['Tenure',       loan.tenure_months ? `${loan.tenure_months} Months` : 'Flexible'],
+            ['Fixed EMI',    loan.emi_amount ? formatCurrency(loan.emi_amount, loan.currency) : 'N/A'],
+            ['Interest Rate',parseFloat(loan.interest_rate) > 0 ? `${loan.interest_rate}%` : 'None'],
+            ['Period',       loan.interest_period],
+            ['Total Interest Accrued',formatCurrency(loan.total_interest, loan.currency)],
+            ['Total Paid',   formatCurrency(loan.total_paid, loan.currency)],
+            ['Balance Due',  formatCurrency(loan.balance_due, loan.currency)],
+            ['Total Interest Paid', formatCurrency(totalInterestPaid, loan.currency)],
+            ['Total Tax / GST Paid', formatCurrency(totalTaxPaid, loan.currency)],
+          ].map(([label, value]) => (
             <div key={label} style={{ background: 'var(--bg-tertiary)', borderRadius: 8, padding: '10px 12px' }}>
               <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{label}</div>
               <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{value}</div>
@@ -483,9 +571,7 @@ export default function LoanDetail() {
           ['attachments', `Attachments (${attachments.length})`],
           ['interest',    `Interest Ledger (${interest.length})`],
           ['audit',       `Audit Log (${audit.length})`],
-          // --- NEW: Add the EMI Tab ---
-          ['emi',         `EMI Schedule`],
-          // ----------------------------
+          ['emi',         'EMI Schedule'],
         ].map(([key, label]) => (
           <div key={key} className={`tab ${tab === key ? 'active' : ''}`} onClick={() => setTab(key)}>
             {label}
@@ -493,12 +579,15 @@ export default function LoanDetail() {
         ))}
       </div>
 
-      {/* --- NEW: EMI Schedule Tab Content --- */}
       {tab === 'emi' && (
         <div className="card">
           <div className="card-title">Projected EMI Schedule</div>
-          {(!loan.emi_amount || !loan.tenure_months) ? (
-            <div className="empty"><div className="empty-text">This loan does not have a fixed EMI amount or tenure set. Update the loan details to generate a schedule.</div></div>
+          {(!loan.emi_amount || !loan.tenure_months || scheduleRows.length === 0) ? (
+            <div className="empty">
+              <div className="empty-text">
+                This loan does not have a fixed EMI amount or tenure set. Update the loan details to generate a schedule.
+              </div>
+            </div>
           ) : (
             <div className="table-wrap">
               <table>
@@ -514,103 +603,44 @@ export default function LoanDetail() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(() => {
-                    const schedule = [];
-                    // 1. Calculate total upfront fees + GST
-                    let totalUpfront = 0;
-                    fees.forEach(f => {
-                      totalUpfront += parseFloat(f.amount) + (parseFloat(f.amount) * (parseFloat(f.tax_rate) || 0) / 100);
-                    });
-
-                    // 2. Setup variables for amortization
-                    const startDate = new Date(loan.emi_start_date || loan.date_issued);
-                    const emiBase = parseFloat(loan.emi_amount) || 0;
-                    const isSimple = loan.interest_type === 'simple';
-                    let annualRate = parseFloat(loan.interest_rate) || 0;
-                    if (loan.interest_period === 'monthly' && annualRate < 10) {
-                      annualRate = annualRate * 12;
-                    }
-                    let remainingPrincipal = parseFloat(loan.principal) || 0;
-
-                    // Pre-calculate flat interest for simple interest loans
-                    const flatInterest = isSimple && loan.tenure_months ? (remainingPrincipal * (annualRate/100) * (loan.tenure_months/12)) / loan.tenure_months : 0;
-
-                    // 3. Loop through tenure and build rows
-                    for (let i = 1; i <= loan.tenure_months; i++) {
-                      const d = new Date(startDate);
-
-                      // THE FIX: Safe month calculation to prevent skipping February
-                      const targetMonth = d.getMonth() + (i - 1);
-                      d.setMonth(targetMonth);
-                      if (d.getMonth() !== targetMonth % 12) {
-                        d.setDate(0); // Clamp to the absolute last day of the intended month
-                      }
-
-                      const feesIncluded = i === 1 ? totalUpfront : 0; // Fees only on month 1
-                      const totalExpected = emiBase + feesIncluded;
-
-                      let intComp = 0;
-                      let princComp = 0;
-
-                      if (isSimple) {
-                        intComp = flatInterest;
-                        princComp = emiBase - intComp;
-                      } else {
-                        // Standard compound amortization (Interest = Remaining * Monthly Rate)
-                        intComp = remainingPrincipal * (annualRate / 12 / 100);
-                        princComp = emiBase - intComp;
-                      }
-
-                      // Adjust for final month rounding differences
-                      if (i === loan.tenure_months || princComp > remainingPrincipal) {
-                        princComp = remainingPrincipal;
-                      }
-
-                      remainingPrincipal -= princComp;
-                      if (remainingPrincipal < 0) remainingPrincipal = 0;
-
-                      schedule.push(
-                        <tr key={i}>
-                          <td style={{ fontWeight: 600 }}>#{i}</td>
-                          <td>{formatDate(d.toISOString().split('T')[0])}</td>
-                          <td style={{ fontWeight: 700, color: '#16a34a', fontSize: '14px' }}>
-                            {formatCurrency(totalExpected, loan.currency)}
-                          </td>
-                          <td style={{ color: '#ea580c' }}>
-                            {formatCurrency(intComp, loan.currency)}
-                          </td>
-                          <td style={{ color: feesIncluded > 0 ? '#dc2626' : 'var(--text-tertiary)' }}>
-                            {feesIncluded > 0 ? `+ ${formatCurrency(feesIncluded, loan.currency)}` : '—'}
-                          </td>
-                          <td style={{ color: '#2563eb' }}>
-                            {formatCurrency(princComp, loan.currency)}
-                          </td>
-                          <td style={{ fontWeight: 600 }}>
-                            {formatCurrency(remainingPrincipal, loan.currency)}
-                          </td>
-                        </tr>
-                      );
-                    }
-                    return schedule;
-                  })()}
+                  {scheduleRows.map((row) => (
+                    <tr key={row.installment}>
+                      <td style={{ fontWeight: 600 }}>#{row.installment}</td>
+                      <td>{formatDate(row.due_date)}</td>
+                      <td style={{ fontWeight: 700, color: '#16a34a', fontSize: '14px' }}>
+                        {formatCurrency(row.total_expected, loan.currency)}
+                      </td>
+                      <td style={{ color: '#ea580c' }}>
+                        {formatCurrency(row.interest_component, loan.currency)}
+                      </td>
+                      <td style={{ color: row.fees_component > 0 ? '#dc2626' : 'var(--text-tertiary)' }}>
+                        {row.fees_component > 0 ? `+ ${formatCurrency(row.fees_component, loan.currency)}` : '—'}
+                      </td>
+                      <td style={{ color: '#2563eb' }}>
+                        {formatCurrency(row.principal_component, loan.currency)}
+                      </td>
+                      <td style={{ fontWeight: 600 }}>
+                        {formatCurrency(row.remaining_principal, loan.currency)}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           )}
         </div>
       )}
-      {/* --------------------------------------- */}
 
       {tab === 'fees' && (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
             <div className="card-title" style={{ marginBottom: 0 }}>Upfront Fees & Charges</div>
             <button className="btn btn-primary btn-sm" onClick={() => {
-                setFeeForm({ ...EMPTY_FEE, created_at: loan.date_issued });
-                setFeeModal(true);
-              }}>
-                <Plus size={13} /> Add Charge
-              </button>
+              setFeeForm({ ...EMPTY_FEE, created_at: loan.date_issued })
+              setFeeModal(true)
+            }}>
+              <Plus size={13} /> Add Charge
+            </button>
           </div>
           {fees.length === 0 ? (
             <div className="empty"><div className="empty-text">No upfront fees attached.</div></div>
@@ -634,7 +664,11 @@ export default function LoanDetail() {
                           </div>
                         )}
                       </td>
-                      <td><span className={`badge badge-yellow`}>{f.status.toUpperCase()}</span></td>
+                      <td>
+                        <span className={`badge ${f.status === 'paid' ? 'badge-green' : f.status === 'waived' ? 'badge-gray' : 'badge-yellow'}`}>
+                          {f.status.toUpperCase()}
+                        </span>
+                      </td>
                       <td style={{ color: 'var(--text-secondary)' }}>{formatDate(f.created_at)}</td>
                       <td>
                         <button className="btn btn-danger btn-sm" onClick={() => removeFee(f.id)}><Trash2 size={12} /></button>
@@ -653,11 +687,11 @@ export default function LoanDetail() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
             <div className="card-title" style={{ marginBottom: 0 }}>Payment History & Breakdown</div>
             <button className="btn btn-primary btn-sm" onClick={() => {
-                setPayForm({...EMPTY_PAYMENT, amount: loan.balance_due});
-                setPayModal(true);
-              }}>
-                <Plus size={13} /> Add Payment
-              </button>
+              setPayForm({ ...EMPTY_PAYMENT, amount: loan.balance_due })
+              setPayModal(true)
+            }}>
+              <Plus size={13} /> Add Payment
+            </button>
           </div>
           {payments.length === 0 ? (
             <div className="empty"><div className="empty-text">No payments yet</div></div>
@@ -695,7 +729,7 @@ export default function LoanDetail() {
                       </td>
                       <td>
                         <span className="badge badge-blue" style={{ marginBottom: 4 }}>
-                          {p.is_manual ? '🏦 Bank Match' : p.method.replace('_',' ')}
+                          {p.is_manual ? '🏦 Bank Match' : p.method.replace('_', ' ')}
                         </span>
                         {p.notes && <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>{p.notes}</div>}
                       </td>
@@ -739,21 +773,23 @@ export default function LoanDetail() {
                       <td style={{ fontWeight: 600 }}>{a.original_name || a.file_name || a.filename || 'Document'}</td>
                       <td style={{ color: 'var(--text-secondary)' }}>
                         {a.uploaded_at ? (() => {
-                          const d = new Date(a.uploaded_at);
-                          const pad = (n) => n.toString().padStart(2, '0');
-                          let hours = d.getHours();
-                          const ampm = hours >= 12 ? 'pm' : 'am';
-                          hours = hours % 12;
-                          hours = hours ? hours : 12;
-                          return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(hours)}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${ampm}`;
+                          const d = new Date(a.uploaded_at)
+                          const pad = (n) => n.toString().padStart(2, '0')
+                          let hours = d.getHours()
+                          const ampm = hours >= 12 ? 'pm' : 'am'
+                          hours = hours % 12
+                          hours = hours ? hours : 12
+                          return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(hours)}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${ampm}`
                         })() : '—'}
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: 8 }}>
-                          {/* 👇 The token is appended directly to the URL here 👇 */}
-                          <a href={`/api/attachments/${a.id}/download?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
-                            👁 View
-                          </a>
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleDownloadAttachment(a)}
+                          >
+                            ⬇ Download
+                          </button>
                           <button className="btn btn-danger btn-sm" onClick={() => removeAttachment(a.id)}>
                             <Trash2 size={12} /> Delete
                           </button>
@@ -838,42 +874,54 @@ export default function LoanDetail() {
             </div>
 
             <div style={{ background: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: 8, padding: 16, marginBottom: 20 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 14 }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Current Balance Due (Incl. Interest):</span>
-                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{formatCurrency(loan.balance_due, loan.currency)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 14 }}>
-                <span style={{ color: 'var(--text-secondary)' }}>+ Pre-Closure Penalty:</span>
-                <span style={{ fontWeight: 600, color: '#dc2626' }}>{formatCurrency(preCloseForm.penalty || 0, loan.currency)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border-color)', fontSize: 16 }}>
-                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Final Payoff Amount:</span>
-                <span style={{ fontWeight: 700, color: '#16a34a' }}>
-                  {formatCurrency(parseFloat(loan.balance_due) + (parseFloat(preCloseForm.penalty) || 0) + ((parseFloat(preCloseForm.penalty)||0) * (parseFloat(preCloseForm.tax_rate)||0)/100), loan.currency)}
-                </span>
-              </div>
+              {preCloseLoading ? (
+                <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Calculating payoff as of {formatDate(preCloseForm.date)}...</div>
+              ) : preCloseError ? (
+                <div style={{ fontSize: 13, color: '#dc2626', fontWeight: 600 }}>⚠ {preCloseError}</div>
+              ) : preCloseQuote ? (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 14 }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>Balance Due as of {formatDate(preCloseQuote.settlement_date)}:</span>
+                    <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{formatCurrency(preCloseQuote.balance_as_of, loan.currency)}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 14 }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>+ Pre-Closure Penalty:</span>
+                    <span style={{ fontWeight: 600, color: '#dc2626' }}>{formatCurrency(preCloseQuote.penalty, loan.currency)}</span>
+                  </div>
+                  {parseFloat(preCloseQuote.penalty_tax) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 14 }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>+ Tax / GST on Penalty:</span>
+                      <span style={{ fontWeight: 600, color: '#dc2626' }}>{formatCurrency(preCloseQuote.penalty_tax, loan.currency)}</span>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border-color)', fontSize: 16 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>Final Payoff Amount:</span>
+                    <span style={{ fontWeight: 700, color: '#16a34a' }}>{formatCurrency(preCloseQuote.final_payoff, loan.currency)}</span>
+                  </div>
+                </>
+              ) : null}
             </div>
 
             <div className="grid-2" style={{ gap: 12 }}>
               <div className="form-group">
                 <label className="label">Pre-Closure Penalty Amount</label>
                 <input className="input" type="number" min="0" step="0.01" value={preCloseForm.penalty} placeholder="0.00"
-                  onChange={e => setPreCloseForm({...preCloseForm, penalty: e.target.value})} />
+                  onChange={e => setPreCloseForm({ ...preCloseForm, penalty: e.target.value })} />
               </div>
               <div className="form-group">
                 <label className="label">GST / Tax on Penalty (%)</label>
                 <input className="input" type="number" min="0" step="0.01" value={preCloseForm.tax_rate} placeholder="18"
-                  onChange={e => setPreCloseForm({...preCloseForm, tax_rate: e.target.value})} />
+                  onChange={e => setPreCloseForm({ ...preCloseForm, tax_rate: e.target.value })} />
               </div>
               <div className="form-group">
                 <label className="label">Settlement Date</label>
                 <input className="input" type="date" value={preCloseForm.date}
-                  onChange={e => setPreCloseForm({...preCloseForm, date: e.target.value})} />
+                  onChange={e => setPreCloseForm({ ...preCloseForm, date: e.target.value })} />
               </div>
               <div className="form-group">
                 <label className="label">Payment Method</label>
                 <select className="select" value={preCloseForm.method}
-                  onChange={e => setPreCloseForm({...preCloseForm, method: e.target.value})}>
+                  onChange={e => setPreCloseForm({ ...preCloseForm, method: e.target.value })}>
                   <option value="bank_transfer">Bank Transfer</option>
                   <option value="cash">Cash</option>
                   <option value="upi">UPI</option>
@@ -883,7 +931,12 @@ export default function LoanDetail() {
 
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14 }}>
               <button className="btn btn-secondary" onClick={() => setPreCloseModal(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={handlePreClose} disabled={saving} style={{ background: '#dc2626', border: 'none', color: 'white' }}>
+              <button
+                className="btn btn-primary"
+                onClick={handlePreClose}
+                disabled={saving || preCloseLoading || !preCloseQuote || !!preCloseError}
+                style={{ background: '#dc2626', border: 'none', color: 'white' }}
+              >
                 {saving ? 'Processing...' : 'Settle & Close Loan'}
               </button>
             </div>
@@ -898,8 +951,8 @@ export default function LoanDetail() {
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, padding: '10px 14px', background: 'var(--bg-tertiary)', borderRadius: 8, border: '1px solid var(--border-color)' }}>
               <input type="checkbox" id="manual_split" checked={payForm.is_manual}
-                     onChange={e => setPayForm({...payForm, is_manual: e.target.checked})}
-                     style={{ width: 16, height: 16, cursor: 'pointer' }} />
+                onChange={e => setPayForm({ ...payForm, is_manual: e.target.checked })}
+                style={{ width: 16, height: 16, cursor: 'pointer' }} />
               <label htmlFor="manual_split" style={{ fontWeight: 600, cursor: 'pointer', color: 'var(--text-primary)' }}>
                 Manual Split (Match Bank Statement)
               </label>
@@ -910,17 +963,22 @@ export default function LoanDetail() {
                 <div className="form-group">
                   <label className="label" style={{ color: '#2563eb' }}>Amount toward Principal *</label>
                   <input className="input" type="number" min="0" step="0.01" placeholder="0.00"
-                    value={payForm.principal_component} onChange={e => setPayForm({...payForm, principal_component: e.target.value})} />
+                    value={payForm.principal_component} onChange={e => setPayForm({ ...payForm, principal_component: e.target.value })} />
                 </div>
                 <div className="form-group">
                   <label className="label" style={{ color: '#ea580c' }}>Amount toward Interest *</label>
                   <input className="input" type="number" min="0" step="0.01" placeholder="0.00"
-                    value={payForm.interest_component} onChange={e => setPayForm({...payForm, interest_component: e.target.value})} />
+                    value={payForm.interest_component} onChange={e => setPayForm({ ...payForm, interest_component: e.target.value })} />
                 </div>
-                <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                <div className="form-group">
+                  <label className="label" style={{ color: '#9333ea' }}>Amount toward Fees</label>
+                  <input className="input" type="number" min="0" step="0.01" placeholder="0.00"
+                    value={payForm.fee_component} onChange={e => setPayForm({ ...payForm, fee_component: e.target.value })} />
+                </div>
+                <div className="form-group">
                   <label className="label" style={{ color: '#dc2626' }}>Tax / GST Deducted by Bank</label>
                   <input className="input" type="number" min="0" step="0.01" placeholder="0.00"
-                    value={payForm.tax_amount} onChange={e => setPayForm({...payForm, tax_amount: e.target.value})} />
+                    value={payForm.tax_amount} onChange={e => setPayForm({ ...payForm, tax_amount: e.target.value })} />
                 </div>
               </div>
             ) : (
@@ -933,26 +991,26 @@ export default function LoanDetail() {
               <div className="form-group">
                 <label className="label">Total Cash Deducted *</label>
                 <input className="input" type="number" min="0" step="0.01"
-                  value={payForm.amount} onChange={e => setPayForm({...payForm, amount: e.target.value})} />
+                  value={payForm.amount} onChange={e => setPayForm({ ...payForm, amount: e.target.value })} />
               </div>
 
               {!payForm.is_manual && (
                 <div className="form-group">
                   <label className="label">Tax Rate (%) - e.g. 10 for TDS</label>
                   <input className="input" type="number" min="0" step="0.01"
-                    value={payForm.tax_rate} placeholder="0.00" onChange={e => setPayForm({...payForm, tax_rate: e.target.value})} />
+                    value={payForm.tax_rate} placeholder="0.00" onChange={e => setPayForm({ ...payForm, tax_rate: e.target.value })} />
                 </div>
               )}
 
               <div className="form-group">
                 <label className="label">Date *</label>
-                <input className="input" type="date" value={payForm.payment_date}
-                  onChange={e => setPayForm({...payForm, payment_date: e.target.value})} />
+                <input className="input" type="date" max={getTodayLocal()} value={payForm.payment_date}
+                  onChange={e => setPayForm({ ...payForm, payment_date: e.target.value })} />
               </div>
               <div className="form-group">
                 <label className="label">Method</label>
                 <select className="select" value={payForm.method}
-                  onChange={e => setPayForm({...payForm, method: e.target.value})}>
+                  onChange={e => setPayForm({ ...payForm, method: e.target.value })}>
                   <option value="cash">Cash</option>
                   <option value="bank_transfer">Bank Transfer</option>
                   <option value="upi">UPI</option>
@@ -964,7 +1022,7 @@ export default function LoanDetail() {
 
             <div className="form-group" style={{ marginTop: 12 }}>
               <label className="label">Notes</label>
-              <textarea className="input" rows={2} value={payForm.notes} onChange={e => setPayForm({...payForm, notes: e.target.value})} />
+              <textarea className="input" rows={2} value={payForm.notes} onChange={e => setPayForm({ ...payForm, notes: e.target.value })} />
             </div>
 
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
@@ -981,7 +1039,7 @@ export default function LoanDetail() {
             <div className="modal-title">Add Charge / Penalty</div>
             <div className="form-group">
               <label className="label">Charge Type *</label>
-              <select className="select" value={feeForm.fee_name} onChange={e => setFeeForm({...feeForm, fee_name: e.target.value})}>
+              <select className="select" value={feeForm.fee_name} onChange={e => setFeeForm({ ...feeForm, fee_name: e.target.value })}>
                 <option value="Appraisal Fee">Appraisal Fee</option>
                 <option value="Administrative Fee">Administrative Fee</option>
                 <option value="Legal Fee">Legal Fee</option>
@@ -991,21 +1049,21 @@ export default function LoanDetail() {
             </div>
 
             <div className="form-group">
-                <label className="label">Date Incurred *</label>
-                <input className="input" type="date"
-                  value={feeForm.created_at || ''}
-                  onChange={e => setFeeForm({...feeForm, created_at: e.target.value})}
-                />
-              </div>
+              <label className="label">Date Incurred *</label>
+              <input className="input" type="date" max={getTodayLocal()}
+                value={feeForm.created_at || ''}
+                onChange={e => setFeeForm({ ...feeForm, created_at: e.target.value })}
+              />
+            </div>
 
             <div className="grid-2" style={{ gap: 12 }}>
               <div className="form-group">
                 <label className="label">Amount (Base) *</label>
-                <input className="input" type="number" min="0" step="0.01" value={feeForm.amount} onChange={e => setFeeForm({...feeForm, amount: e.target.value})} />
+                <input className="input" type="number" min="0" step="0.01" value={feeForm.amount} onChange={e => setFeeForm({ ...feeForm, amount: e.target.value })} />
               </div>
               <div className="form-group">
                 <label className="label">Tax Rate (%) - e.g. 18 for GST</label>
-                <input className="input" type="number" min="0" step="0.01" value={feeForm.tax_rate} placeholder="0.00" onChange={e => setFeeForm({...feeForm, tax_rate: e.target.value})} />
+                <input className="input" type="number" min="0" step="0.01" value={feeForm.tax_rate} placeholder="0.00" onChange={e => setFeeForm({ ...feeForm, tax_rate: e.target.value })} />
               </div>
             </div>
 
@@ -1026,7 +1084,7 @@ export default function LoanDetail() {
               <div className="form-group">
                 <label className="label">Institution Type *</label>
                 <select className="select" value={editForm.institution_type || 'non_institutional'}
-                  onChange={e => setEditForm({...editForm, institution_type: e.target.value})}>
+                  onChange={e => setEditForm({ ...editForm, institution_type: e.target.value })}>
                   <option value="non_institutional">Non-Institutional (Informal)</option>
                   <option value="institutional">Institutional (Bank / Formal)</option>
                 </select>
@@ -1035,27 +1093,40 @@ export default function LoanDetail() {
                 <label className="label">Principal Amount *</label>
                 <input className="input" type="number" min="0" step="0.01"
                   value={editForm.principal}
-                  onChange={e => setEditForm({...editForm, principal: e.target.value})} />
+                  onChange={e => setEditForm({ ...editForm, principal: e.target.value })} />
               </div>
               <div className="form-group">
                 <label className="label">Currency</label>
-                <select className="select" value={editForm.currency}
-                  onChange={e => setEditForm({...editForm, currency: e.target.value})}>
+                <select
+                  className="select"
+                  value={editForm.currency}
+                  disabled={payments.length > 0 || fees.length > 0}
+                  onChange={e => setEditForm({ ...editForm, currency: e.target.value })}
+                >
                   <option value="INR">INR ₹</option>
                   <option value="EUR">EUR €</option>
                   <option value="USD">USD $</option>
+                  <option value="GBP">GBP £</option>
                 </select>
+                {(payments.length > 0 || fees.length > 0) && (
+                  <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4 }}>
+                    Locked because payments or fees already exist.
+                  </div>
+                )}
               </div>
               <div className="form-group">
                 <label className="label">Interest Rate (%)</label>
                 <input className="input" type="number" min="0" step="0.01"
                   value={editForm.interest_rate}
-                  onChange={e => setEditForm({...editForm, interest_rate: e.target.value})} />
+                  onChange={e => setEditForm({ ...editForm, interest_rate: e.target.value })} />
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
+                  Effective APR: <strong>{calcApr(editForm.interest_rate, editForm.interest_period)}% p.a.</strong>
+                </div>
               </div>
               <div className="form-group">
                 <label className="label">Interest Type</label>
                 <select className="select" value={editForm.interest_type}
-                  onChange={e => setEditForm({...editForm, interest_type: e.target.value})}>
+                  onChange={e => setEditForm({ ...editForm, interest_type: e.target.value })}>
                   <option value="simple">Simple</option>
                   <option value="compound">Compound</option>
                 </select>
@@ -1063,30 +1134,37 @@ export default function LoanDetail() {
               <div className="form-group">
                 <label className="label">Interest Period</label>
                 <select className="select" value={editForm.interest_period}
-                  onChange={e => setEditForm({...editForm, interest_period: e.target.value})}>
+                  onChange={e => setEditForm({ ...editForm, interest_period: e.target.value })}>
                   <option value="daily">Daily</option>
                   <option value="weekly">Weekly</option>
                   <option value="monthly">Monthly</option>
                   <option value="yearly">Yearly</option>
                 </select>
               </div>
-              {/* --- NEW TENURE EDIT FIELD --- */}
               <div className="form-group">
                 <label className="label">Tenure (in Months)</label>
                 <input className="input" type="number" min="1" step="1"
                   value={editForm.tenure_months || ''}
-                  onChange={e => setEditForm({...editForm, tenure_months: e.target.value})} />
+                  onChange={e => setEditForm({ ...editForm, tenure_months: e.target.value })} />
               </div>
-              {/* ----------------------------- */}
               <div className="form-group">
                 <label className="label">Date Issued *</label>
                 <input className="input" type="date" value={editForm.date_issued}
-                  onChange={e => setEditForm({...editForm, date_issued: e.target.value})} />
+                  onChange={e => setEditForm({ ...editForm, date_issued: e.target.value })} />
               </div>
               <div className="form-group">
                 <label className="label">EMI Start Date</label>
                 <input className="input" type="date" value={editForm.emi_start_date || ''}
-                  onChange={e => setEditForm({...editForm, emi_start_date: e.target.value})} />
+                  onChange={e => setEditForm({ ...editForm, emi_start_date: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label className="label">Due Date</label>
+                <input
+                  className="input"
+                  type="date"
+                  value={editForm.due_date || ''}
+                  onChange={e => setEditForm({ ...editForm, due_date: e.target.value })}
+                />
               </div>
             </div>
 
@@ -1099,7 +1177,7 @@ export default function LoanDetail() {
           </div>
         </div>
       )}
-      {/* --- NEW: Set Loan Target Modal --- */}
+
       {targetModal && (
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setTargetModal(false)}>
           <div className="modal" style={{ maxWidth: 400 }}>
@@ -1123,7 +1201,6 @@ export default function LoanDetail() {
           </div>
         </div>
       )}
-      {/* ---------------------------------- */}
     </div>
-  );
+  )
 }

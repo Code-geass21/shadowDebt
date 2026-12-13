@@ -1,0 +1,1227 @@
+============================================================
+CONTINUED — PART 9
+============================================================
+
+
+============================================================
+File: frontend/src/pages/Login.jsx
+============================================================
+
+import React, { useState } from 'react';
+import toast from 'react-hot-toast';
+
+export default function Login() {
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
+    const [loading, setLoading] = useState(false);
+
+    const handleLogin = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        try {
+            const res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+
+            if (res.ok) {
+                localStorage.setItem('token', data.access_token);
+                window.location.href = data.must_change_password ? '/profile' : '/dashboard';
+            } else {
+                toast.error(data.detail || 'Login failed');
+            }
+        } catch {
+            toast.error('Network Error');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-sidebar)' }}>
+            <div className="card" style={{ width: 400, padding: '40px 30px', textAlign: 'center', boxShadow: '0 10px 25px rgba(0,0,0,0.3)', border: '1px solid #1e293b' }}>
+                <div style={{ marginBottom: 24, display: 'flex', justifyContent: 'center', minHeight: 138 }}>
+                    <div style={{
+                        width: 130, height: 130, borderRadius: '50%', background: '#0f172a',
+                        border: '4px solid #334155', display: 'flex', alignItems: 'center',
+                        justifyContent: 'center', transition: 'all 0.3s ease-in-out'
+                    }}>
+                        <svg viewBox="0 0 24 24" fill="#334155" width="60" height="60" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M22 2C22 2 14.5 4 12 8C9.5 4 2 2 2 2C2 2 6.5 8 5 14C8 12 12 16 12 16C12 16 16 12 19 14C17.5 8 22 2 22 2Z" />
+                        </svg>
+                    </div>
+                </div>
+
+                <h2 style={{ marginBottom: 24, fontSize: 24, fontWeight: 800, color: 'var(--text-primary)' }}>Welcome Back</h2>
+
+                <form onSubmit={handleLogin}>
+                    <input
+                        className="input"
+                        placeholder="Username"
+                        value={username}
+                        onChange={e => setUsername(e.target.value)}
+                        style={{ marginBottom: 16, textAlign: 'center', fontSize: 16, padding: '12px' }}
+                        autoComplete="username"
+                    />
+                    <input
+                        className="input"
+                        type="password"
+                        placeholder="Password"
+                        value={password}
+                        onChange={e => setPassword(e.target.value)}
+                        style={{ marginBottom: 24, textAlign: 'center', fontSize: 16, padding: '12px' }}
+                        autoComplete="current-password"
+                    />
+                    <button className="btn btn-primary" type="submit" disabled={loading} style={{ width: '100%', justifyContent: 'center', padding: '12px', fontSize: 16, fontWeight: 700 }}>
+                        {loading ? 'Authenticating...' : 'Secure Login'}
+                    </button>
+                </form>
+            </div>
+        </div>
+    );
+}
+
+
+============================================================
+File: frontend/src/pages/People.jsx
+============================================================
+
+import React, { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { getPersons, createPerson, updatePerson, deletePerson } from '../utils/api'
+import { relationshipLabel } from '../utils/format'
+import { Plus, Search, Edit2, Trash2 } from 'lucide-react'
+
+const EMPTY = {
+  entity_type: 'individual',
+  full_name: '', nickname: '', phone: '', email: '',
+  relationship: 'other', address: '', national_id: '', notes: '',
+  dob: '', id_expiry: '', trust_score: 50, kyc_status: 'pending', emergency_contact: ''
+}
+
+export default function People() {
+  const [persons, setPersons]   = useState([])
+  const [search, setSearch]     = useState('')
+  const [loading, setLoading]   = useState(true)
+  const [modal, setModal]       = useState(false)
+  const [editing, setEditing]   = useState(null)
+  const [form, setForm]         = useState(EMPTY)
+  const [saving, setSaving]     = useState(false)
+
+  const load = () => {
+    setLoading(true)
+    getPersons().then(r => setPersons(r.data)).finally(() => setLoading(false))
+  }
+
+  useEffect(() => { load() }, [])
+
+  const openAdd  = () => { setEditing(null); setForm(EMPTY); setModal(true) }
+
+  const openEdit = (p) => {
+    setEditing(p.id)
+    setForm({
+      entity_type: p.entity_type || 'individual',
+      full_name: p.full_name, nickname: p.nickname || '',
+      phone: p.phone || '', email: p.email || '',
+      relationship: p.relationship || 'other', address: p.address || '',
+      national_id: p.national_id || '', notes: p.notes || '',
+      dob: p.dob || '', id_expiry: p.id_expiry || '',
+      trust_score: p.trust_score ?? 50, kyc_status: p.kyc_status || 'pending',
+      emergency_contact: p.emergency_contact || ''
+    })
+    setModal(true)
+  }
+
+  const save = async () => {
+    if (!form.full_name.trim()) return toast.error('Name is required')
+    setSaving(true)
+
+    const payload = { ...form }
+
+    // Smart data cleanup for institutions so irrelevant human fields stay clean
+    if (payload.entity_type === 'institution') {
+      payload.nickname = null
+      payload.dob = null
+      payload.id_expiry = null
+      payload.trust_score = 0
+      payload.kyc_status = 'pending'
+      payload.emergency_contact = null
+      payload.national_id = null
+      payload.relationship = 'other'
+    } else {
+      if (payload.dob === '') payload.dob = null
+      if (payload.id_expiry === '') payload.id_expiry = null
+      if (payload.trust_score === '') payload.trust_score = 0
+    }
+
+    if (payload.email === '') payload.email = null
+
+    try {
+      if (editing) {
+        await updatePerson(editing, payload)
+        toast.success('Contact updated')
+      } else {
+        await createPerson(payload)
+        toast.success('Contact added')
+      }
+      setModal(false)
+      load()
+    } catch (err) {
+      console.error('Save failed:', err.response?.data || err.message || err)
+      toast.error('Failed to save. Check console for details.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const remove = async (p) => {
+    if (!confirm(`Remove ${p.full_name}?`)) return
+    try {
+      await deletePerson(p.id)
+      toast.success('Contact removed')
+      load()
+    } catch {
+      toast.error('Failed to remove')
+    }
+  }
+
+  const filtered = persons.filter(p =>
+    p.full_name.toLowerCase().includes(search.toLowerCase()) ||
+    (p.nickname || '').toLowerCase().includes(search.toLowerCase()) ||
+    (p.phone || '').includes(search)
+  )
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <div className="page-title">Contacts</div>
+          <div className="page-sub">{persons.length} entities</div>
+        </div>
+        <button className="btn btn-primary" onClick={openAdd}>
+          <Plus size={15} /> Add Contact
+        </button>
+      </div>
+
+      <div style={{ position: 'relative', marginBottom: 20 }}>
+        <Search size={15} style={{ position: 'absolute', left: 12, top: 10, color: 'var(--text-tertiary)' }} />
+        <input
+          className="input"
+          style={{ paddingLeft: 36 }}
+          placeholder="Search by name or phone..."
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+        />
+      </div>
+
+      {loading ? (
+        <div className="spinner-wrap"><div className="spinner" /></div>
+      ) : filtered.length === 0 ? (
+        <div className="empty">
+          <div className="empty-icon">👥</div>
+          <div className="empty-text">No contacts yet. Add your first one.</div>
+        </div>
+      ) : (
+        <div className="grid-3" style={{ gap: 14 }}>
+          {filtered.map(p => (
+            <div key={p.id} className="card" style={{ padding: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 44, height: 44, borderRadius: '50%',
+                    background: p.entity_type === 'institution' ? '#f1f5f9' : '#dbeafe',
+                    color: p.entity_type === 'institution' ? '#475569' : 'var(--text-link)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontWeight: 700, fontSize: 18, flexShrink: 0
+                  }}>
+                    {p.entity_type === 'institution' ? '🏦' : p.full_name[0].toUpperCase()}
+                  </div>
+                  <div>
+                    <Link to={`/people/${p.id}`} style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-primary)' }}>
+                      {p.full_name}
+                    </Link>
+                    {p.entity_type === 'institution' ? (
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Institution</div>
+                    ) : (
+                      p.nickname && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>"{p.nickname}"</div>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button className="btn btn-secondary btn-sm" onClick={() => openEdit(p)}>
+                    <Edit2 size={12} />
+                  </button>
+                  <button className="btn btn-danger btn-sm" onClick={() => remove(p)}>
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {p.phone && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>📞 {p.phone}</div>}
+                {p.email && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>✉ {p.email}</div>}
+
+                {p.entity_type === 'individual' && (
+                  <div style={{ marginTop: 4 }}>
+                    <span className="badge badge-blue">{relationshipLabel(p.relationship)}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Modal */}
+      {modal && (
+        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setModal(false)}>
+          <div className="modal" style={{ maxWidth: 600 }}>
+            <div className="modal-title">{editing ? 'Edit Contact' : 'Add Contact'}</div>
+
+            {/* Entity Type Toggle */}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 20, background: 'var(--bg-tertiary)', padding: 6, borderRadius: 8, border: '1px solid var(--border-color)' }}>
+              <div
+                style={{ flex: 1, textAlign: 'center', padding: '8px', cursor: 'pointer', borderRadius: 6, background: form.entity_type === 'individual' ? '#2563eb' : 'transparent', color: form.entity_type === 'individual' ? 'white' : 'var(--text-secondary)', fontWeight: form.entity_type === 'individual' ? 600 : 400 }}
+                onClick={(e) => { e.preventDefault(); setForm({ ...form, entity_type: 'individual' }) }}
+              >
+                👤 Individual
+              </div>
+              <div
+                style={{ flex: 1, textAlign: 'center', padding: '8px', cursor: 'pointer', borderRadius: 6, background: form.entity_type === 'institution' ? '#2563eb' : 'transparent', color: form.entity_type === 'institution' ? 'white' : 'var(--text-secondary)', fontWeight: form.entity_type === 'institution' ? 600 : 400 }}
+                onClick={(e) => { e.preventDefault(); setForm({ ...form, entity_type: 'institution' }) }}
+              >
+                🏦 Institution / Bank
+              </div>
+            </div>
+
+            <div className="grid-2" style={{ gap: 12 }}>
+              <div className="form-group" style={{ gridColumn: form.entity_type === 'institution' ? 'span 2' : 'span 1' }}>
+                <label className="label">{form.entity_type === 'institution' ? 'Institution Name *' : 'Full Name *'}</label>
+                <input className="input" value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} placeholder={form.entity_type === 'institution' ? 'e.g. HDFC Bank' : 'e.g. John Doe'} />
+              </div>
+
+              {form.entity_type === 'individual' && (
+                <div className="form-group">
+                  <label className="label">Nickname</label>
+                  <input className="input" value={form.nickname} onChange={e => setForm({ ...form, nickname: e.target.value })} />
+                </div>
+              )}
+
+              <div className="form-group">
+                <label className="label">{form.entity_type === 'institution' ? 'Support Phone' : 'Phone'}</label>
+                <input className="input" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label className="label">{form.entity_type === 'institution' ? 'Support Email' : 'Email'}</label>
+                <input className="input" type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+              </div>
+
+              {/* Individual-only fields */}
+              {form.entity_type === 'individual' && (
+                <>
+                  <div className="form-group">
+                    <label className="label">Date of Birth</label>
+                    <input className="input" type="date" value={form.dob} onChange={e => setForm({ ...form, dob: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label className="label">ID Expiry Date</label>
+                    <input className="input" type="date" value={form.id_expiry} onChange={e => setForm({ ...form, id_expiry: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label className="label">Relationship</label>
+                    <select className="select" value={form.relationship} onChange={e => setForm({ ...form, relationship: e.target.value })}>
+                      <option value="friend">Friend</option>
+                      <option value="family">Family</option>
+                      <option value="colleague">Colleague</option>
+                      <option value="acquaintance">Acquaintance</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="label">KYC Status</label>
+                    <select className="select" value={form.kyc_status} onChange={e => setForm({ ...form, kyc_status: e.target.value })}>
+                      <option value="pending">Pending</option>
+                      <option value="verified">Verified</option>
+                      <option value="rejected">Rejected</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="label">National ID</label>
+                    <input className="input" value={form.national_id} onChange={e => setForm({ ...form, national_id: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label className="label">Trust Score (0-100)</label>
+                    <input className="input" type="number" min="0" max="100" value={form.trust_score} onChange={e => setForm({ ...form, trust_score: parseInt(e.target.value) || 0 })} />
+                  </div>
+                  <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                    <label className="label">Emergency Contact</label>
+                    <input className="input" value={form.emergency_contact} onChange={e => setForm({ ...form, emergency_contact: e.target.value })} />
+                  </div>
+                </>
+              )}
+
+              {/* Shared fields */}
+              <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                <label className="label">{form.entity_type === 'institution' ? 'Branch Address' : 'Address'}</label>
+                <textarea className="input" value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} rows={2} />
+              </div>
+              <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                <label className="label">Notes / Account Details</label>
+                <textarea className="input" value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} rows={2} />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16 }}>
+              <button className="btn btn-secondary" onClick={() => setModal(false)}>Cancel</button>
+              <button className="btn btn-primary" onClick={save} disabled={saving}>
+                {saving ? 'Saving...' : editing ? 'Update Contact' : 'Add Contact'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+
+============================================================
+File: frontend/src/pages/PersonDetail.jsx
+============================================================
+
+import React, { useEffect, useState } from 'react'
+import { useParams, Link } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { getPerson, getLoans } from '../utils/api'
+import { formatCurrency, formatDate, statusColor, directionColor, relationshipLabel, toCents } from '../utils/format'
+import { ArrowLeft } from 'lucide-react'
+
+export default function PersonDetail() {
+  const { id } = useParams()
+  const [person, setPerson] = useState(null)
+  const [loans, setLoans]   = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    setLoading(true)
+    Promise.all([
+      getPerson(id),
+      getLoans({ person_id: id })
+    ]).then(([p, l]) => {
+      setPerson(p.data)
+      setLoans(l.data)
+    }).catch(() => toast.error('Failed to load contact details'))
+      .finally(() => setLoading(false))
+  }, [id])
+
+  if (loading) return <div className="spinner-wrap"><div className="spinner" /></div>
+  if (!person) return <div className="empty"><div className="empty-text">Person not found</div></div>
+
+  const currencyTotals = Object.values(
+    loans.reduce((acc, l) => {
+      const cur = (l.currency || 'INR').trim()
+      if (!acc[cur]) acc[cur] = { currency: cur, lentCents: 0, borrowedCents: 0, netBalanceCents: 0 }
+      const prinCents = toCents(l.principal)
+      const balCents  = toCents(l.balance_due)
+      if (l.direction === 'lent') {
+        acc[cur].lentCents += prinCents
+        acc[cur].netBalanceCents += balCents
+      } else {
+        acc[cur].borrowedCents += prinCents
+        acc[cur].netBalanceCents -= balCents
+      }
+      return acc
+    }, {})
+  )
+  const displayTotals = currencyTotals.length
+    ? currencyTotals
+    : [{ currency: 'INR', lentCents: 0, borrowedCents: 0, netBalanceCents: 0 }]
+
+  return (
+    <div>
+      <div style={{ marginBottom: 20 }}>
+        <Link to="/people" style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-link)', fontSize: 13 }}>
+          <ArrowLeft size={14} /> Back to People
+        </Link>
+      </div>
+
+      {/* Person header */}
+      {(() => {
+        const isInstitution = person.entity_type === 'institution'
+        return (
+          <div className="card" style={{ marginBottom: 20 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              <div style={{
+                width: 60, height: 60, borderRadius: '50%',
+                background: isInstitution ? '#f1f5f9' : '#dbeafe',
+                color: isInstitution ? '#475569' : 'var(--text-link)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontWeight: 700, fontSize: 24
+              }}>
+                {isInstitution ? '🏦' : person.full_name[0].toUpperCase()}
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 20, fontWeight: 700 }}>{person.full_name}</div>
+                {!isInstitution && person.nickname && (
+                  <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>"{person.nickname}"</div>
+                )}
+                <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                  {isInstitution ? (
+                    <span className="badge badge-gray">🏦 Institution / Bank</span>
+                  ) : (
+                    <>
+                      <span className="badge badge-blue">{relationshipLabel(person.relationship)}</span>
+                      {person.kyc_status && (
+                        <span className={`badge ${person.kyc_status === 'verified' ? 'badge-green' : person.kyc_status === 'rejected' ? 'badge-red' : 'badge-yellow'}`}>
+                          KYC: {person.kyc_status}
+                        </span>
+                      )}
+                      {person.trust_score !== null && person.trust_score !== undefined && (
+                        <span className="badge badge-gray">Trust: {person.trust_score}/100</span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8 }}>
+              {person.phone && <div className="detail-row"><span className="detail-label">📞 {isInstitution ? 'Support Phone' : 'Phone'}</span><span className="detail-value">{person.phone}</span></div>}
+              {person.email && <div className="detail-row"><span className="detail-label">✉️ {isInstitution ? 'Support Email' : 'Email'}</span><span className="detail-value">{person.email}</span></div>}
+              {!isInstitution && person.dob && <div className="detail-row"><span className="detail-label">🎂 DOB</span><span className="detail-value">{formatDate(person.dob)}</span></div>}
+              {!isInstitution && person.national_id && <div className="detail-row"><span className="detail-label">🪪 National ID</span><span className="detail-value">{person.national_id}</span></div>}
+              {!isInstitution && person.id_expiry && <div className="detail-row"><span className="detail-label">📅 ID Expiry</span><span className="detail-value">{formatDate(person.id_expiry)}</span></div>}
+              {!isInstitution && person.emergency_contact && <div className="detail-row"><span className="detail-label">🚨 Emergency</span><span className="detail-value">{person.emergency_contact}</span></div>}
+              {person.address && <div className="detail-row"><span className="detail-label">📍 {isInstitution ? 'Branch Address' : 'Address'}</span><span className="detail-value">{person.address}</span></div>}
+            </div>
+            {person.notes && (
+              <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--bg-tertiary)', borderRadius: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
+                {person.notes}
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
+      {/* Stats */}
+      <div className="grid-3" style={{ gap: 14, marginBottom: 20 }}>
+        <div className="card" style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Total Lent</div>
+          {displayTotals.map(row => (
+            <div key={row.currency} style={{ fontSize: displayTotals.length > 1 ? 16 : 20, fontWeight: 700, color: '#16a34a' }}>
+              {formatCurrency(row.lentCents / 100, row.currency)}
+            </div>
+          ))}
+        </div>
+
+        <div className="card" style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Total Borrowed</div>
+          {displayTotals.map(row => (
+            <div key={row.currency} style={{ fontSize: displayTotals.length > 1 ? 16 : 20, fontWeight: 700, color: '#ea580c' }}>
+              {formatCurrency(row.borrowedCents / 100, row.currency)}
+            </div>
+          ))}
+        </div>
+
+        <div className="card" style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Net Outstanding Balance</div>
+          {displayTotals.map(row => (
+            <div key={row.currency} style={{ marginTop: displayTotals.length > 1 ? 4 : 0 }}>
+              <div style={{
+                fontSize: displayTotals.length > 1 ? 16 : 20,
+                fontWeight: 700,
+                color: row.netBalanceCents > 0 ? '#16a34a' : row.netBalanceCents < 0 ? '#dc2626' : '#2563eb'
+              }}>
+                {formatCurrency(Math.abs(row.netBalanceCents) / 100, row.currency)}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                {row.netBalanceCents > 0 ? 'They owe you' : row.netBalanceCents < 0 ? 'You owe them' : 'Fully Settled'}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Loans */}
+      <div className="card">
+        <div className="card-title">Loan History ({loans.length})</div>
+        {loans.length === 0 ? (
+          <div className="empty"><div className="empty-text">No loans with this person yet</div></div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Direction</th>
+                  <th>Amount</th>
+                  <th>Balance</th>
+                  <th>Due Date</th>
+                  <th>Status</th>
+                  <th>Purpose</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {loans.map(loan => (
+                  <tr key={loan.id}>
+                    <td><span className={`badge ${directionColor(loan.direction)}`}>{loan.direction === 'lent' ? '↑ Lent' : '↓ Borrowed'}</span></td>
+                    <td style={{ fontWeight: 600 }}>{formatCurrency(loan.principal, loan.currency)}</td>
+                    <td>{formatCurrency(loan.balance_due, loan.currency)}</td>
+                    <td>{formatDate(loan.due_date)}</td>
+                    <td><span className={`badge ${statusColor(loan.status)}`}>{loan.status}</span></td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{loan.purpose || '—'}</td>
+                    <td><Link to={`/loans/${loan.id}`} style={{ color: 'var(--text-link)', fontSize: 12 }}>View →</Link></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+
+============================================================
+File: frontend/src/pages/Profile.jsx
+============================================================
+
+import React, { useState, useEffect } from 'react';
+import toast from 'react-hot-toast';
+import api from '../utils/api';
+
+export default function Profile() {
+    const [user, setUser] = useState({ username: '', has_avatar: false });
+    const [avatarUrl, setAvatarUrl] = useState(null);
+    const [passwords, setPasswords] = useState({ old_password: '', new_password: '' });
+    const [newUsername, setNewUsername] = useState('');
+    const [usernamePassword, setUsernamePassword] = useState('');
+
+    const loadMe = () => {
+        api.get('/auth/me').then(r => setUser(r.data)).catch(() => {});
+    };
+
+    useEffect(() => {
+        loadMe();
+    }, []);
+
+    useEffect(() => {
+        let objectUrl = null;
+        if (user?.has_avatar) {
+            api.get('/auth/avatar/me', { responseType: 'blob' })
+                .then(res => {
+                    objectUrl = URL.createObjectURL(res.data);
+                    setAvatarUrl(objectUrl);
+                })
+                .catch(() => setAvatarUrl(null));
+        } else {
+            setAvatarUrl(null);
+        }
+        return () => {
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+        };
+    }, [user?.has_avatar]);
+
+    const changePassword = async () => {
+        try {
+            const res = await api.post('/auth/change-password', passwords);
+            if (res.data?.access_token) {
+                localStorage.setItem('token', res.data.access_token);
+            }
+            toast.success('Password updated safely');
+            setPasswords({ old_password: '', new_password: '' });
+            loadMe();
+        } catch (e) {
+            toast.error(e.response?.data?.detail || 'Failed to update password');
+        }
+    };
+
+    const changeUsername = async () => {
+        if (!newUsername.trim()) return toast.error("Username cannot be empty");
+        if (!usernamePassword) return toast.error("Enter your current password to change username");
+        try {
+            const res = await api.post('/auth/update-username', {
+                new_username: newUsername.trim(),
+                current_password: usernamePassword,
+            });
+
+            if (res.data?.access_token) {
+                localStorage.setItem('token', res.data.access_token);
+            }
+
+            toast.success('Username updated successfully');
+            setNewUsername('');
+            setUsernamePassword('');
+            window.location.reload();
+        } catch (e) {
+            toast.error(e.response?.data?.detail || 'Failed to update username');
+        }
+    };
+
+    const uploadAvatar = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const fd = new FormData();
+        fd.append('file', file);
+        try {
+            await api.post('/auth/avatar', fd, { headers: { 'Content-Type': 'multipart/form-data' }});
+            toast.success('Profile picture updated');
+            window.location.reload();
+        } catch (err) {
+            toast.error(err.response?.data?.detail || 'Upload failed');
+        } finally {
+            e.target.value = '';
+        }
+    };
+
+    return (
+        <div>
+            <div className="page-header">
+                <div className="page-title">Admin Profile</div>
+            </div>
+
+            {user?.must_change_password && (
+                <div style={{
+                    background: '#fef3c7',
+                    border: '1px solid #f59e0b',
+                    color: '#92400e',
+                    padding: '12px 16px',
+                    borderRadius: 8,
+                    marginBottom: 20,
+                    fontSize: 14,
+                    fontWeight: 600
+                }}>
+                    Please change your password to continue using a secure account.
+                </div>
+            )}
+
+            <div className="grid-2">
+                <div className="card">
+                    <div className="card-title">Profile Identity</div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 24, paddingBottom: 24, borderBottom: '1px solid var(--border-color)' }}>
+                        {avatarUrl ? (
+                            <img src={avatarUrl} alt="Profile" style={{ width: 80, height: 80, borderRadius: '50%', objectFit: 'cover' }} />
+                        ) : (
+                            <div style={{ width: 80, height: 80, borderRadius: '50%', background: '#2563eb', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 30, fontWeight: 700 }}>
+                                {user.username.charAt(0).toUpperCase()}
+                            </div>
+                        )}
+                        <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+                            Upload New Picture
+                            <input type="file" style={{ display: 'none' }} accept="image/*" onChange={uploadAvatar} />
+                        </label>
+                    </div>
+
+                    <div style={{ marginBottom: 12, fontSize: 13, color: 'var(--text-secondary)' }}>
+                        Current Username: <strong>{user.username}</strong>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <input
+                            className="input"
+                            type="text"
+                            placeholder="Enter new username"
+                            value={newUsername}
+                            onChange={e => setNewUsername(e.target.value)}
+                        />
+                        <div style={{ display: 'flex', gap: 10 }}>
+                            <input
+                                className="input"
+                                type="password"
+                                placeholder="Confirm current password"
+                                value={usernamePassword}
+                                onChange={e => setUsernamePassword(e.target.value)}
+                            />
+                            <button className="btn btn-primary" onClick={changeUsername} style={{ whiteSpace: 'nowrap' }}>
+                                Update Name
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="card">
+                    <div className="card-title">Change Password</div>
+                    <input className="input" type="password" placeholder="Current Password" value={passwords.old_password} onChange={e => setPasswords({...passwords, old_password: e.target.value})} style={{ marginBottom: 12 }} />
+                    <input className="input" type="password" placeholder="New Password" value={passwords.new_password} onChange={e => setPasswords({...passwords, new_password: e.target.value})} style={{ marginBottom: 16 }} />
+                    <button className="btn btn-primary" onClick={changePassword}>Update Password</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+
+============================================================
+File: frontend/src/pages/Restore.jsx
+============================================================
+
+import React, { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import api from '../utils/api'
+
+export default function Restore() {
+  const [backups, setBackups]   = useState([])
+  const [loading, setLoading]   = useState(true)
+  const [restoring, setRestoring] = useState(false)
+  const [result, setResult]     = useState(null)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    api.get('/backup/list')
+      .then(r => setBackups(r.data))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [])
+
+  const restoreFromFile = async (e) => {
+    const file = e.target.files[0]
+    if (!file) return
+    if (!confirm(`Restore from "${file.name}"?\n\nThis will DELETE all current data and replace it with the backup. This cannot be undone.`)) {
+      e.target.value = ''
+      return
+    }
+    setRestoring(true)
+    setResult(null)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await api.post('/restore/from-json', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      })
+      const data = res.data
+
+      if (data.status === 'ok') {
+        setResult(data)
+        toast.success(`Restored successfully! ${data.summary.loans} loans, ${data.summary.persons} persons`)
+      } else {
+        toast.error(data.error || 'Restore failed')
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Restore failed — check the file and try again')
+    } finally {
+      setRestoring(false)
+      e.target.value = ''
+    }
+  }
+
+  const formatDate = (str) => {
+    if (!str || str.length < 13) return str
+    return `${str.slice(0, 4)}-${str.slice(4, 6)}-${str.slice(6, 8)} ${str.slice(9, 11)}:${str.slice(11, 13)}`
+  }
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <div className="page-title">Restore Data</div>
+          <div className="page-sub">Restore from a previous backup</div>
+        </div>
+      </div>
+
+      <div style={{ background: 'var(--alert-red-bg)', border: '1px solid var(--alert-red-border)', borderRadius: 10, padding: '14px 16px', marginBottom: 24, fontSize: 13 }}>
+        <div style={{ fontWeight: 700, marginBottom: 4, color: 'var(--text-primary)' }}>⚠ Important — Read before restoring</div>
+        <div style={{ color: 'var(--text-secondary)', lineHeight: 1.7 }}>
+          Restoring will <strong>permanently delete all current data</strong> (persons, loans, payments, targets)
+          and replace it with the backup contents. Uploading a .zip backup restores both database records and uploaded documents.
+          Uploading a .json file restores database records only. User accounts and passwords are never overwritten during restore.
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 20 }}>
+        <div className="card-title">📂 Upload Backup File</div>
+        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>
+          Select a <code style={{ background: 'var(--bg-tertiary)', padding: '1px 6px', borderRadius: 4 }}>data_*.json</code> or <code style={{ background: 'var(--bg-tertiary)', padding: '1px 6px', borderRadius: 4 }}>*.zip</code> backup file
+        </div>
+        <label className="btn btn-primary" style={{ cursor: 'pointer', display: 'inline-flex' }}>
+          {restoring ? '⏳ Restoring...' : '📂 Choose Backup File'}
+          <input type="file" accept=".json,.zip" style={{ display: 'none' }} onChange={restoreFromFile} disabled={restoring} />
+        </label>
+      </div>
+
+      {result && (
+        <div className="card" style={{ marginBottom: 20, border: '1px solid #16a34a' }}>
+          <div className="card-title" style={{ color: '#16a34a' }}>✅ Restore Complete</div>
+          <div className="grid-4" style={{ gap: 10 }}>
+            {Object.entries(result.summary).map(([key, val]) => (
+              <div key={key} style={{ background: 'var(--bg-tertiary)', borderRadius: 8, padding: '10px 14px', textAlign: 'center' }}>
+                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-primary)' }}>{val}</div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{key}</div>
+              </div>
+            ))}
+          </div>
+          <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => navigate('/dashboard')}>
+            Go to Dashboard →
+          </button>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-title">📋 Available Backups</div>
+        {loading ? (
+          <div className="spinner-wrap"><div className="spinner" /></div>
+        ) : backups.length === 0 ? (
+          <div className="empty"><div className="empty-text">No backups found in the backups folder yet</div></div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Backup Name</th><th>Date & Time</th><th>Size</th><th>Files</th></tr>
+              </thead>
+              <tbody>
+                {backups.map(b => (
+                  <tr key={b.name}>
+                    <td style={{ fontWeight: 600, fontFamily: 'monospace', fontSize: 12 }}>{b.name}</td>
+                    <td>{formatDate(b.created)}</td>
+                    <td>{b.size_kb} KB</td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{b.files ? b.files.length : 'Multiple'} files</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+
+============================================================
+File: frontend/src/utils/api.js
+============================================================
+
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: '/api',
+  headers: { 'Content-Type': 'application/json' }
+})
+
+// Automatically attach the token to every request
+api.interceptors.request.use(config => {
+  const token = localStorage.getItem('token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+// Handle auth & password-change enforcement responses
+api.interceptors.response.use(
+  response => response,
+  error => {
+    const status = error.response?.status
+    const url = error.config?.url || ''
+
+    if (status === 401) {
+      const isLoginReq = url.includes('/auth/login')
+      const onLoginPage = window.location.pathname === '/login'
+      if (!isLoginReq && !onLoginPage) {
+        localStorage.removeItem('token')
+        window.location.href = '/login'
+      }
+    } else if (status === 403 && window.location.pathname !== '/profile') {
+      const detail = String(error.response?.data?.detail || '').toLowerCase()
+      if (detail.includes('password change required')) {
+        window.location.href = '/profile'
+      }
+    }
+    return Promise.reject(error)
+  }
+)
+
+// ── Dashboard ─────────────────────────────────
+export const getDashboard = (month) => api.get('/dashboard/', { params: { month } })
+
+// ── Persons ───────────────────────────────────
+export const getPersons = (includeArchived = false) =>
+api.get(`/persons/?include_archived=${includeArchived}`)
+export const getPerson = (id) => api.get(`/persons/${id}`)
+export const createPerson = (data) => api.post('/persons/', data)
+export const updatePerson = (id, data) => api.patch(`/persons/${id}`, data)
+export const deletePerson = (id) => api.delete(`/persons/${id}`)
+
+// ── Loans ─────────────────────────────────────
+export const getLoans = (params = {}) => api.get('/loans/', { params })
+export const getLoan = (id) => api.get(`/loans/${id}`)
+export const getLoanSchedule = (id) => api.get(`/loans/${id}/schedule`)
+export const getPrecloseQuote = (id, params) => api.get(`/loans/${id}/preclose-quote`, { params })
+export const precloseLoan = (id, data) => api.post(`/loans/${id}/preclose`, data)
+export const createLoan = (data) => api.post('/loans/', data)
+export const updateLoan = (id, data) => api.patch(`/loans/${id}`, data)
+export const deleteLoan = (id) => api.delete(`/loans/${id}`)
+export const cancelLoan = (id) => api.post(`/loans/${id}/cancel`)
+export const getLoanPayments = (id) => api.get(`/loans/${id}/payments`)
+export const getLoanAttachments = (id) => api.get(`/loans/${id}/attachments`)
+export const getLoanAlerts = (id) => api.get(`/loans/${id}/alerts`)
+export const getLoanInterest = (id) => api.get(`/loans/${id}/interest`)
+export const getLoanAudit = (id) => api.get(`/loans/${id}/audit`)
+export const writeOffLoan = (id) => api.post(`/loans/${id}/write-off`)
+
+// ── Payments ──────────────────────────────────
+export const createPayment = (data) => api.post('/payments/', data)
+export const updatePayment = (id, data) => api.patch(`/payments/${id}`, data)
+export const deletePayment = (id) => api.delete(`/payments/${id}`)
+
+// ── Attachments ───────────────────────────────
+export const uploadAttachment = (loanId, formData) =>
+api.post(`/attachments/loan/${loanId}`, formData, {
+  headers: { 'Content-Type': 'multipart/form-data' }
+})
+export const deleteAttachment = (id) => api.delete(`/attachments/${id}`)
+
+// ── Alerts ────────────────────────────────────
+export const getAlerts = () => api.get('/alerts/')
+export const getUnreadAlertCount = () => api.get('/alerts/unread-count')
+export const dismissAlert = (id) => api.post(`/alerts/${id}/dismiss`)
+export const dismissAllAlerts = () => api.post('/alerts/dismiss-all')
+
+// ── Trends & Targets ──────────────────────────
+export const getTrends = (months = 18, currency) =>
+api.get('/dashboard/trends', { params: { months, ...(currency ? { currency } : {}) } })
+export const getTargets = () => api.get('/targets/')
+export const getTargetsProgress = (month) => api.get('/targets/progress', { params: { month } })
+export const getGlobalTarget = (month) => api.get('/targets/global', { params: { month } })
+export const getLoanTarget = (loanId, month) => api.get(`/targets/loan/${loanId}`, { params: { month } })
+export const createTarget = (data) => api.post('/targets/', data)
+export const updateTarget = (id, data) => api.patch(`/targets/${id}`, data)
+export const deleteTarget = (id) => api.delete(`/targets/${id}`)
+
+// ── Loan Fees ─────────────────────────────────
+export const getLoanFees = (loanId) => api.get(`/loan-fees/loan/${loanId}`)
+export const createLoanFee = (data) => api.post('/loan-fees/', data)
+export const deleteLoanFee = (id) => api.delete(`/loan-fees/${id}`)
+
+export default api
+
+
+============================================================
+File: frontend/src/utils/export.js
+============================================================
+
+import api from './api'
+
+export const downloadFile = async (apiPath, filename) => {
+  const path = apiPath.startsWith('/api/') ? apiPath.slice(4) : apiPath
+  const res = await api.get(path, { responseType: 'blob' })
+  const url = window.URL.createObjectURL(res.data)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  window.URL.revokeObjectURL(url)
+}
+
+export const exportLoansCSV = () =>
+downloadFile('/export/loans/csv', 'loans_export.csv')
+
+export const exportLoanStatement = (loanId, format = 'txt') =>
+downloadFile(`/loans/${loanId}/statement/download?format=${format}`, `statement_${loanId}.${format}`)
+
+export const exportPaymentsCSV = (loanId) =>
+downloadFile(`/export/loans/${loanId}/payments/csv`, `payments_${loanId}.csv`)
+
+export const runFullBackup = async () => {
+  const response = await api.post('/backup/run')
+  return response.data
+}
+
+export const listBackups = async () => {
+  const response = await api.get('/backup/list')
+  return response.data
+}
+
+
+============================================================
+File: frontend/src/utils/format.js
+============================================================
+
+import { format, formatDistanceToNow, isPast, isToday } from 'date-fns'
+
+export const toCents = (val) => {
+  const n = Number(val)
+  return Number.isFinite(n) ? Math.round(n * 100) : 0
+}
+
+export const sumMoney = (values) =>
+values.reduce((acc, v) => acc + toCents(v), 0) / 100
+
+export const formatCurrency = (amount, currency = 'INR') => {
+  if (amount === null || amount === undefined) return '—'
+    return new Intl.NumberFormat('en-IN', {
+      style: 'currency', currency: currency, maximumFractionDigits: 2
+    }).format(amount)
+}
+
+export const formatDate = (date) => {
+  if (!date) return '—'
+    return format(new Date(date), 'dd MMM yyyy')
+}
+
+export const formatDateTime = (date) => {
+  if (!date) return '—'
+    return format(new Date(date), 'dd MMM yyyy, hh:mm a')
+}
+
+export const formatRelative = (date) => {
+  if (!date) return '—'
+    return formatDistanceToNow(new Date(date), { addSuffix: true })
+}
+
+export const statusColor = (status) => {
+  switch (status) {
+    case 'active':    return 'badge-blue'
+    case 'partial':   return 'badge-yellow'
+    case 'settled':   return 'badge-green'
+    case 'overdue':   return 'badge-red'
+    case 'cancelled': return 'badge-gray'
+    case 'defaulted': return 'badge-red'
+    default:          return 'badge-gray'
+  }
+}
+
+export const directionColor = (direction) =>
+direction === 'lent' ? 'badge-green' : 'badge-orange'
+
+export const relationshipLabel = (r) => {
+  const map = {
+    friend: '👫 Friend', family: '👨‍👩‍👧 Family',
+    colleague: '💼 Colleague', acquaintance: '🤝 Acquaintance', other: '👤 Other'
+  }
+  return map[r] || r
+}
+
+
+============================================================
+File: nginx/Dockerfile
+============================================================
+
+FROM nginx:1.25-alpine
+
+# Copy the config directly into the container during the build
+COPY nginx.conf /etc/nginx/nginx.conf
+
+EXPOSE 80
+
+
+============================================================
+File: nginx/nginx.conf
+============================================================
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+
+    sendfile        on;
+    keepalive_timeout 65;
+
+    client_max_body_size 25M;
+
+    log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+    '$status $body_bytes_sent "$http_referer" "$http_user_agent"';
+    access_log /var/log/nginx/access.log main;
+    error_log  /var/log/nginx/error.log warn;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml;
+
+    server {
+        listen 80;
+        server_name localhost;
+
+        location /api/ {
+            proxy_pass         http://backend:8000/;
+            proxy_http_version 1.1;
+            proxy_set_header   Host              $host;
+            proxy_set_header   X-Real-IP         $remote_addr;
+            proxy_set_header   X-Forwarded-For   $remote_addr;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+            proxy_read_timeout 60s;
+        }
+
+        location /health {
+            proxy_pass http://backend:8000/health;
+        }
+
+        location / {
+            proxy_pass         http://frontend:80;
+            proxy_http_version 1.1;
+            proxy_set_header   Host       $host;
+            proxy_set_header   X-Real-IP  $remote_addr;
+        }
+    }
+}
+
+
+============================================================
+File: scripts/backup.sh
+============================================================
+
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+ENV_FILE="$REPO_ROOT/.env"
+
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "ERROR: .env file not found at $ENV_FILE" >&2
+  exit 1
+fi
+
+set -a
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+set +a
+
+POSTGRES_USER="${POSTGRES_USER:-shadow_user}"
+POSTGRES_DB="${POSTGRES_DB:-shadowdebt}"
+API_BASE="${API_BASE:-http://127.0.0.1:54316/api}"
+DATE="$(date +%Y%m%d_%H%M%S)"
+OUT_DIR="$REPO_ROOT/backups/cli_$DATE"
+mkdir -p "$OUT_DIR"
+
+echo "Starting Shadow Debt backup -> $OUT_DIR"
+
+# 1. PostgreSQL dump
+SQL_FILE="$OUT_DIR/db_$DATE.sql"
+docker exec shadowdebt_db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > "$SQL_FILE"
+[[ -s "$SQL_FILE" ]] || { echo "ERROR: SQL dump is empty!" >&2; exit 1; }
+
+# 2. Uploads archive
+UPLOADS_ARCHIVE="$OUT_DIR/uploads_$DATE.tar.gz"
+if [[ -d "$REPO_ROOT/backend/uploads" ]]; then
+  tar -czf "$UPLOADS_ARCHIVE" -C "$REPO_ROOT/backend/uploads" .
+  [[ -s "$UPLOADS_ARCHIVE" ]] || { echo "ERROR: Uploads archive is empty!" >&2; exit 1; }
+else
+  echo "WARNING: $REPO_ROOT/backend/uploads does not exist; skipping uploads archive."
+fi
+
+# 3. Authenticated API backup trigger
+if [[ -n "${ADMIN_USERNAME:-}" && -n "${ADMIN_PASSWORD:-}" ]]; then
+  TOKEN="$(curl -fsS -X POST "$API_BASE/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"username\":\"$ADMIN_USERNAME\",\"password\":\"$ADMIN_PASSWORD\"}" \
+    | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")"
+
+  API_RESP="$OUT_DIR/api_backup_$DATE.json"
+  curl -fsS -X POST "$API_BASE/backup/run" \
+    -H "Authorization: Bearer $TOKEN" > "$API_RESP"
+  [[ -s "$API_RESP" ]] || { echo "ERROR: API backup response is empty!" >&2; exit 1; }
+  echo "API full backup triggered: $(cat "$API_RESP")"
+else
+  echo "NOTE: Set ADMIN_USERNAME and ADMIN_PASSWORD in .env (or export them) to also trigger /api/backup/run."
+fi
+
+echo "Backup complete:"
+ls -lh "$OUT_DIR"
+

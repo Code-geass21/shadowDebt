@@ -87,7 +87,7 @@ def create_backup_snapshot(db: Session, prefix: str = "backup") -> dict:
         shutil.rmtree(backup_dir, ignore_errors=True)
         raise RuntimeError(f"JSON backup export failed: {e}") from e
 
-    # 2. Copy uploaded files
+    # 2. Copy uploaded files — fail loudly on error (#42)
     try:
         uploads_src = settings.UPLOAD_DIR
         uploads_dst = os.path.join(backup_dir, "uploads")
@@ -98,9 +98,10 @@ def create_backup_snapshot(db: Session, prefix: str = "backup") -> dict:
         else:
             results["uploads"] = {"status": "ok", "files_copied": 0, "note": "No uploads yet"}
     except Exception as e:
-        results["uploads"] = {"status": "error", "error": str(e)}
+        shutil.rmtree(backup_dir, ignore_errors=True)
+        raise RuntimeError(f"Uploads backup failed: {e}") from e
 
-    # 3. PostgreSQL SQL dump (URL-safe parsing)
+    # 3. PostgreSQL SQL dump — MUST succeed (#42)
     try:
         db_dump_path = os.path.join(backup_dir, f"database_{timestamp}.sql")
         parsed = urlparse(settings.DATABASE_URL)
@@ -117,21 +118,20 @@ def create_backup_snapshot(db: Session, prefix: str = "backup") -> dict:
             env={**os.environ, "PGPASSWORD": pg_pass},
             timeout=120,
         )
-        if result.returncode == 0 and result.stdout.strip():
-            with open(db_dump_path, "w", encoding="utf-8") as f:
-                f.write(result.stdout)
-            results["database_dump"] = {
-                "status": "ok",
-                "file": f"database_{timestamp}.sql",
-                "size_kb": round(os.path.getsize(db_dump_path) / 1024, 1),
-            }
-        else:
-            results["database_dump"] = {
-                "status": "error",
-                "error": (result.stderr or "pg_dump returned empty output").strip(),
-            }
+        if result.returncode != 0 or not result.stdout.strip():
+            err_msg = (result.stderr or "pg_dump returned empty output").strip()
+            raise RuntimeError(f"pg_dump failed (exit {result.returncode}): {err_msg}")
+
+        with open(db_dump_path, "w", encoding="utf-8") as f:
+            f.write(result.stdout)
+        results["database_dump"] = {
+            "status": "ok",
+            "file": f"database_{timestamp}.sql",
+            "size_kb": round(os.path.getsize(db_dump_path) / 1024, 1),
+        }
     except Exception as e:
-        results["database_dump"] = {"status": "error", "error": str(e)}
+        shutil.rmtree(backup_dir, ignore_errors=True)
+        raise RuntimeError(f"Database dump failed: {e}") from e
 
     backup_size = sum(
         os.path.getsize(os.path.join(dp, f))
@@ -169,15 +169,19 @@ def list_backups():
     for name in sorted(os.listdir(backup_root), reverse=True):
         full = os.path.join(backup_root, name)
         if os.path.isdir(full) and BACKUP_NAME_RE.match(name):
-            size = sum(
-                os.path.getsize(os.path.join(dp, f))
-                for dp, _, files in os.walk(full)
-                for f in files
-            )
+            files = []
+            size = 0
+            for dp, _, fs in os.walk(full):
+                for f in fs:
+                    fp = os.path.join(dp, f)
+                    sz = os.path.getsize(fp)
+                    size += sz
+                    files.append({"name": f, "size_kb": round(sz / 1024, 1)})
             backups.append({
                 "name": name,
                 "created": name.split("_", 1)[1] if name.startswith("backup_") else name.replace("pre_restore_", ""),
                 "size_kb": round(size / 1024, 1),
+                "files": files,
                 "path": full,
             })
     return backups

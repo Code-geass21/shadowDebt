@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
+import toast from 'react-hot-toast'
 import { getPerson, getLoans } from '../utils/api'
-import { formatCurrency, formatDate, statusColor, directionColor, relationshipLabel } from '../utils/format'
+import { formatCurrency, formatDate, statusColor, directionColor, relationshipLabel, toCents } from '../utils/format'
 import { ArrowLeft } from 'lucide-react'
 
 export default function PersonDetail() {
@@ -11,25 +12,39 @@ export default function PersonDetail() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    setLoading(true)
     Promise.all([
       getPerson(id),
       getLoans({ person_id: id })
     ]).then(([p, l]) => {
       setPerson(p.data)
       setLoans(l.data)
-    }).finally(() => setLoading(false))
+    }).catch(() => toast.error('Failed to load contact details'))
+      .finally(() => setLoading(false))
   }, [id])
 
   if (loading) return <div className="spinner-wrap"><div className="spinner" /></div>
   if (!person) return <div className="empty"><div className="empty-text">Person not found</div></div>
 
-  const totalLent     = loans.filter(l => l.direction === 'lent').reduce((s, l) => s + parseFloat(l.principal), 0)
-  const totalBorrowed = loans.filter(l => l.direction === 'borrowed').reduce((s, l) => s + parseFloat(l.principal), 0)
-  // THE FIX: Subtract borrowed balances from lent balances to get the True Net Balance
-  const totalBalance  = loans.reduce((s, l) => {
-    const balance = parseFloat(l.balance_due);
-    return l.direction === 'lent' ? s + balance : s - balance;
-  }, 0)
+  const currencyTotals = Object.values(
+    loans.reduce((acc, l) => {
+      const cur = (l.currency || 'INR').trim()
+      if (!acc[cur]) acc[cur] = { currency: cur, lentCents: 0, borrowedCents: 0, netBalanceCents: 0 }
+      const prinCents = toCents(l.principal)
+      const balCents  = toCents(l.balance_due)
+      if (l.direction === 'lent') {
+        acc[cur].lentCents += prinCents
+        acc[cur].netBalanceCents += balCents
+      } else {
+        acc[cur].borrowedCents += prinCents
+        acc[cur].netBalanceCents -= balCents
+      }
+      return acc
+    }, {})
+  )
+  const displayTotals = currencyTotals.length
+    ? currencyTotals
+    : [{ currency: 'INR', lentCents: 0, borrowedCents: 0, netBalanceCents: 0 }]
 
   return (
     <div>
@@ -40,55 +55,99 @@ export default function PersonDetail() {
       </div>
 
       {/* Person header */}
-      <div className="card" style={{ marginBottom: 20 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <div style={{
-            width: 60, height: 60, borderRadius: '50%',
-            background: '#dbeafe', color: 'var(--text-link)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontWeight: 700, fontSize: 24
-          }}>
-            {person.full_name[0].toUpperCase()}
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 20, fontWeight: 700 }}>{person.full_name}</div>
-            {person.nickname && <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>"{person.nickname}"</div>}
-            <span className="badge badge-blue" style={{ marginTop: 6 }}>{relationshipLabel(person.relationship)}</span>
-          </div>
-        </div>
+      {(() => {
+        const isInstitution = person.entity_type === 'institution'
+        return (
+          <div className="card" style={{ marginBottom: 20 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              <div style={{
+                width: 60, height: 60, borderRadius: '50%',
+                background: isInstitution ? '#f1f5f9' : '#dbeafe',
+                color: isInstitution ? '#475569' : 'var(--text-link)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontWeight: 700, fontSize: 24
+              }}>
+                {isInstitution ? '🏦' : person.full_name[0].toUpperCase()}
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 20, fontWeight: 700 }}>{person.full_name}</div>
+                {!isInstitution && person.nickname && (
+                  <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>"{person.nickname}"</div>
+                )}
+                <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                  {isInstitution ? (
+                    <span className="badge badge-gray">🏦 Institution / Bank</span>
+                  ) : (
+                    <>
+                      <span className="badge badge-blue">{relationshipLabel(person.relationship)}</span>
+                      {person.kyc_status && (
+                        <span className={`badge ${person.kyc_status === 'verified' ? 'badge-green' : person.kyc_status === 'rejected' ? 'badge-red' : 'badge-yellow'}`}>
+                          KYC: {person.kyc_status}
+                        </span>
+                      )}
+                      {person.trust_score !== null && person.trust_score !== undefined && (
+                        <span className="badge badge-gray">Trust: {person.trust_score}/100</span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
 
-        <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8 }}>
-          {person.phone      && <div className="detail-row"><span className="detail-label">📞 Phone</span><span className="detail-value">{person.phone}</span></div>}
-          {person.email      && <div className="detail-row"><span className="detail-label">✉️ Email</span><span className="detail-value">{person.email}</span></div>}
-          {person.national_id && <div className="detail-row"><span className="detail-label">🪪 ID</span><span className="detail-value">{person.national_id}</span></div>}
-          {person.address    && <div className="detail-row"><span className="detail-label">📍 Address</span><span className="detail-value">{person.address}</span></div>}
-        </div>
-        {person.notes && (
-          <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--bg-tertiary)', borderRadius: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
-            {person.notes}
+            <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8 }}>
+              {person.phone && <div className="detail-row"><span className="detail-label">📞 {isInstitution ? 'Support Phone' : 'Phone'}</span><span className="detail-value">{person.phone}</span></div>}
+              {person.email && <div className="detail-row"><span className="detail-label">✉️ {isInstitution ? 'Support Email' : 'Email'}</span><span className="detail-value">{person.email}</span></div>}
+              {!isInstitution && person.dob && <div className="detail-row"><span className="detail-label">🎂 DOB</span><span className="detail-value">{formatDate(person.dob)}</span></div>}
+              {!isInstitution && person.national_id && <div className="detail-row"><span className="detail-label">🪪 National ID</span><span className="detail-value">{person.national_id}</span></div>}
+              {!isInstitution && person.id_expiry && <div className="detail-row"><span className="detail-label">📅 ID Expiry</span><span className="detail-value">{formatDate(person.id_expiry)}</span></div>}
+              {!isInstitution && person.emergency_contact && <div className="detail-row"><span className="detail-label">🚨 Emergency</span><span className="detail-value">{person.emergency_contact}</span></div>}
+              {person.address && <div className="detail-row"><span className="detail-label">📍 {isInstitution ? 'Branch Address' : 'Address'}</span><span className="detail-value">{person.address}</span></div>}
+            </div>
+            {person.notes && (
+              <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--bg-tertiary)', borderRadius: 8, fontSize: 13, color: 'var(--text-secondary)' }}>
+                {person.notes}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        )
+      })()}
 
       {/* Stats */}
       <div className="grid-3" style={{ gap: 14, marginBottom: 20 }}>
         <div className="card" style={{ textAlign: 'center' }}>
           <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Total Lent</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#16a34a' }}>{formatCurrency(totalLent)}</div>
+          {displayTotals.map(row => (
+            <div key={row.currency} style={{ fontSize: displayTotals.length > 1 ? 16 : 20, fontWeight: 700, color: '#16a34a' }}>
+              {formatCurrency(row.lentCents / 100, row.currency)}
+            </div>
+          ))}
         </div>
+
         <div className="card" style={{ textAlign: 'center' }}>
           <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Total Borrowed</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: '#ea580c' }}>{formatCurrency(totalBorrowed)}</div>
+          {displayTotals.map(row => (
+            <div key={row.currency} style={{ fontSize: displayTotals.length > 1 ? 16 : 20, fontWeight: 700, color: '#ea580c' }}>
+              {formatCurrency(row.borrowedCents / 100, row.currency)}
+            </div>
+          ))}
         </div>
-        {/* THE FIX: Replaced the Outstanding Balance card */}
+
         <div className="card" style={{ textAlign: 'center' }}>
           <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Net Outstanding Balance</div>
-          <div style={{ fontSize: 20, fontWeight: 700, color: totalBalance > 0 ? '#16a34a' : totalBalance < 0 ? '#dc2626' : '#2563eb' }}>
-            {formatCurrency(Math.abs(totalBalance))}
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4 }}>
-            {totalBalance > 0 ? 'They owe you' : totalBalance < 0 ? 'You owe them' : 'Fully Settled'}
-          </div>
+          {displayTotals.map(row => (
+            <div key={row.currency} style={{ marginTop: displayTotals.length > 1 ? 4 : 0 }}>
+              <div style={{
+                fontSize: displayTotals.length > 1 ? 16 : 20,
+                fontWeight: 700,
+                color: row.netBalanceCents > 0 ? '#16a34a' : row.netBalanceCents < 0 ? '#dc2626' : '#2563eb'
+              }}>
+                {formatCurrency(Math.abs(row.netBalanceCents) / 100, row.currency)}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                {row.netBalanceCents > 0 ? 'They owe you' : row.netBalanceCents < 0 ? 'You owe them' : 'Fully Settled'}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

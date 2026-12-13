@@ -1,28 +1,26 @@
 import api from './api'
 
-export const downloadFile = (url, filename) => {
-  const token = localStorage.getItem('token');
-  const authUrl = url.includes('?') ? `${url}&token=${token}` : `${url}?token=${token}`;
-
+export const downloadFile = async (apiPath, filename) => {
+  const path = apiPath.startsWith('/api/') ? apiPath.slice(4) : apiPath
+  const res = await api.get(path, { responseType: 'blob' })
+  const url = window.URL.createObjectURL(res.data)
   const a = document.createElement('a')
-  a.href = authUrl
+  a.href = url
   a.download = filename
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
+  window.URL.revokeObjectURL(url)
 }
 
 export const exportLoansCSV = () =>
-downloadFile('/api/export/loans/csv', 'loans_export.csv')
+downloadFile('/export/loans/csv', 'loans_export.csv')
 
-export const exportLoanStatement = (loanId) =>
-downloadFile(`/api/export/loans/${loanId}/statement`, `statement_${loanId}.txt`)
+export const exportLoanStatement = (loanId, format = 'txt') =>
+downloadFile(`/loans/${loanId}/statement/download?format=${format}`, `statement_${loanId}.${format}`)
 
 export const exportPaymentsCSV = (loanId) =>
-downloadFile(`/api/export/loans/${loanId}/payments/csv`, `payments_${loanId}.csv`)
-
-export const fullBackup = () =>
-downloadFile('/api/export/full-backup', 'loan_tracker_backup.json')
+downloadFile(`/export/loans/${loanId}/payments/csv`, `payments_${loanId}.csv`)
 
 export const runFullBackup = async () => {
   const response = await api.post('/backup/run')

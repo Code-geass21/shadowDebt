@@ -3,7 +3,6 @@ import os
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api import (
@@ -27,16 +26,27 @@ from app.database import SessionLocal
 from app.models import Alert, Attachment, AuditLog, InterestLedger, Loan, Payment, Person
 from app.utils.security import get_password_hash
 
+BOOTSTRAP_ADVISORY_LOCK_ID = 734912345
+
 
 def bootstrap_admin_user():
     db = SessionLocal()
     try:
+        # Serialize startup across multiple Uvicorn workers (#75)
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_id)"),
+            {"lock_id": BOOTSTRAP_ADVISORY_LOCK_ID},
+        )
         db.execute(
             text(
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE"
             )
         )
-        db.commit()
+        db.execute(
+            text(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1"
+            )
+        )
 
         user_count = db.execute(text("SELECT COUNT(*) FROM users")).scalar()
         if user_count == 0:
@@ -47,14 +57,18 @@ def bootstrap_admin_user():
             db.execute(
                 text(
                     "INSERT INTO users (username, password_hash, must_change_password) "
-                    "VALUES (:u, :h, TRUE)"
+                    "VALUES (:u, :h, TRUE) "
+                    "ON CONFLICT (username) DO NOTHING"
                 ),
                 {
                     "u": settings.ADMIN_USERNAME.strip(),
                     "h": get_password_hash(settings.ADMIN_PASSWORD),
                 },
             )
-            db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
@@ -77,13 +91,12 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 
 @app.get("/health", tags=["system"])

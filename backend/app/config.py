@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "/app/uploads"
     MAX_UPLOAD_MB: int = 20
     ALERT_LEAD_DAYS: int = 7
+    WORKER_RUN_HOUR: int = 6
+    WORKER_RETRY_SEC: int = 300
     BACKUP_DIR: str = "/app/backups"
     MAX_BACKUPS: int = 20
     DEFAULT_CURRENCY: str = "INR"
@@ -20,6 +22,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self):
+        if not (0 <= self.WORKER_RUN_HOUR <= 23):
+            self.WORKER_RUN_HOUR = max(0, min(23, self.WORKER_RUN_HOUR))
+
         if self.ENVIRONMENT.lower() == "production":
             lower_key = self.SECRET_KEY.lower()
             if len(self.SECRET_KEY) < 32 or any(m in lower_key for m in WEAK_SECRET_MARKERS):
