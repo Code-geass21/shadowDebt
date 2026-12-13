@@ -41,9 +41,11 @@ services:
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-INR}
       ENVIRONMENT: ${ENVIRONMENT:-production}
       BACKUP_DIR: /app/backups
+      SECONDARY_BACKUP_DIR: /app/backups_secondary
     volumes:
       - ./backend/uploads:/app/uploads
       - ./backups:/app/backups
+      - ${SECONDARY_BACKUP_HOST_DIR:-./backups_secondary}:/app/backups_secondary
     ports:
       - "127.0.0.1:54315:8000"
     depends_on:
@@ -97,7 +99,14 @@ services:
       ALERT_LEAD_DAYS: ${ALERT_LEAD_DAYS:-7}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env}
       ENVIRONMENT: ${ENVIRONMENT:-production}
+      UPLOAD_DIR: /app/uploads
+      BACKUP_DIR: /app/backups
+      SECONDARY_BACKUP_DIR: /app/backups_secondary
       RUN_MIGRATIONS: "false"
+    volumes:
+      - ./backend/uploads:/app/uploads
+      - ./backups:/app/backups
+      - ${SECONDARY_BACKUP_HOST_DIR:-./backups_secondary}:/app/backups_secondary
     depends_on:
       db:
         condition: service_healthy

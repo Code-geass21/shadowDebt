@@ -9,6 +9,7 @@
 # -----------------------------
 # Do NOT upload database dumps or user attachments!
 backups/
+backups_secondary/
 backend/uploads/
 *.sql
 !backend/migrations/*.sql

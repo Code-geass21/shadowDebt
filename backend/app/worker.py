@@ -7,6 +7,7 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401
+from app.api.backup import run_scheduled_auto_backup
 from app.config import settings
 from app.database import SessionLocal
 from app.models.alert import Alert, AlertType
@@ -221,6 +222,14 @@ def run_cycle() -> bool:
         stats = accrue_interest(db)
         logger.info(f"Interest accrual done: {stats}")
         generate_alerts(db)
+
+        try:
+            backup_res = run_scheduled_auto_backup(db, force=False)
+            logger.info(f"Daily auto-backup: {backup_res.get('status')}")
+        except Exception as be:
+            db.rollback()
+            logger.exception(f"Daily auto-backup failed: {be}")
+
         return True
     except Exception as e:
         db.rollback()

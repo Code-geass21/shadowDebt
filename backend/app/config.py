@@ -16,7 +16,9 @@ class Settings(BaseSettings):
     WORKER_RUN_HOUR: int = 6
     WORKER_RETRY_SEC: int = 300
     BACKUP_DIR: str = "/app/backups"
+    SECONDARY_BACKUP_DIR: str = "/app/backups_secondary"
     MAX_BACKUPS: int = 20
+    MAX_AUTO_BACKUPS: int = 14
     DEFAULT_CURRENCY: str = "INR"
     ENVIRONMENT: str = "production"
 

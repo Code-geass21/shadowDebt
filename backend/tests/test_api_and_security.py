@@ -3,10 +3,12 @@ from decimal import Decimal
 import io
 import json
 import os
+import subprocess
 import uuid
 
 from sqlalchemy import text
 
+from app.api import backup as backup_api
 from app.api import restore as restore_api
 from app.config import settings
 from app.models.alert import Alert, AlertType
@@ -475,3 +477,64 @@ def test_backup_list_orders_newest_first_regardless_of_prefix(client, db, tmp_pa
         "pre_restore_20261205_120000",
         "backup_20261201_100000",
     ]
+
+
+def test_auto_backup_dual_destination_and_daily_dedup(client, db, tmp_path, monkeypatch):
+    _, token = _create_user_and_token(client, db)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    primary_dir = tmp_path / "primary"
+    secondary_dir = tmp_path / "secondary"
+    uploads_dir = tmp_path / "uploads"
+    uploads_dir.mkdir()
+    (uploads_dir / "sample.txt").write_text("doc", encoding="utf-8")
+
+    monkeypatch.setattr(settings, "BACKUP_DIR", str(primary_dir))
+    monkeypatch.setattr(settings, "SECONDARY_BACKUP_DIR", str(secondary_dir))
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(uploads_dir))
+    monkeypatch.setattr(
+        backup_api.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, stdout="-- sql dump\n", stderr=""),
+    )
+
+    # Reject same path as primary or relative path
+    assert client.patch(
+        "/backup/auto-config",
+        json={"enabled": True, "secondary_path": str(primary_dir)},
+        headers=headers,
+    ).status_code == 422
+    assert client.patch(
+        "/backup/auto-config",
+        json={"enabled": True, "secondary_path": "relative/path"},
+        headers=headers,
+    ).status_code == 422
+
+    # Save valid dual-destination config
+    cfg = client.patch(
+        "/backup/auto-config",
+        json={"enabled": True, "secondary_path": str(secondary_dir)},
+        headers=headers,
+    )
+    assert cfg.status_code == 200
+    assert cfg.json()["enabled"] is True
+    assert cfg.json()["secondary_writable"] is True
+
+    # Scheduled run writes to BOTH primary and secondary
+    first = backup_api.run_scheduled_auto_backup(db, force=False)
+    assert first["status"] == "ok"
+    bname = first["backup_dir"]
+    assert (primary_dir / bname).is_dir()
+    assert (secondary_dir / bname).is_dir()
+    assert (secondary_dir / bname / "uploads" / "sample.txt").read_text() == "doc"
+
+    # Second scheduled call on the same day is skipped automatically
+    second = backup_api.run_scheduled_auto_backup(db, force=False)
+    assert second["status"] == "skipped"
+    assert second["reason"] == "already_ran_today"
+
+    # /backup/list shows it at the top with mirrored=True
+    listed = client.get("/backup/list", headers=headers).json()
+    assert listed[0]["name"] == bname
+    assert listed[0]["kind"] == "auto"
+    assert listed[0]["mirrored"] is True

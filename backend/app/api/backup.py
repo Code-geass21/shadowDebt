@@ -6,10 +6,12 @@ import shutil
 import subprocess
 import zipfile
 from datetime import date, datetime
+from typing import Optional
 from urllib.parse import unquote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -18,7 +20,19 @@ from app.database import get_db
 
 router = APIRouter()
 
-BACKUP_NAME_RE = re.compile(r"^(backup|pre_restore)_\d{8}_\d{6}$")
+BACKUP_NAME_RE = re.compile(r"^(backup|auto_backup|pre_restore)_\d{8}_\d{6}$")
+
+BLOCKED_PATH_PREFIXES = (
+    "/app/app",
+    "/etc",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/proc",
+    "/sys",
+    "/dev",
+)
 
 TABLES_TO_BACKUP = [
     ("persons", "SELECT * FROM persons ORDER BY full_name"),
@@ -34,6 +48,11 @@ TABLES_TO_BACKUP = [
 ]
 
 
+class AutoBackupConfigUpdate(BaseModel):
+    enabled: bool
+    secondary_path: Optional[str] = None
+
+
 def _serial(obj):
     if isinstance(obj, (datetime, date)):
         return obj.isoformat()
@@ -41,29 +60,123 @@ def _serial(obj):
 
 
 def _extract_timestamp(name: str) -> str:
-    if name.startswith("backup_"):
-        return name[len("backup_"):]
-    if name.startswith("pre_restore_"):
-        return name[len("pre_restore_"):]
+    for prefix in ("auto_backup_", "pre_restore_", "backup_"):
+        if name.startswith(prefix):
+            return name[len(prefix):]
     return name
 
 
-def _prune_backups(prefix: str, keep: int):
-    if not os.path.exists(settings.BACKUP_DIR) or keep <= 0:
+def _backup_kind(name: str) -> str:
+    if name.startswith("auto_backup_"):
+        return "auto"
+    if name.startswith("pre_restore_"):
+        return "pre_restore"
+    return "manual"
+
+
+def _prune_backups_in_dir(root_dir: str, prefix: str, keep: int):
+    if not root_dir or not os.path.exists(root_dir) or keep <= 0:
         return
     dirs = sorted(
         [
-            d for d in os.listdir(settings.BACKUP_DIR)
-            if d.startswith(f"{prefix}_") and os.path.isdir(os.path.join(settings.BACKUP_DIR, d))
+            d for d in os.listdir(root_dir)
+            if d.startswith(f"{prefix}_") and os.path.isdir(os.path.join(root_dir, d))
         ],
-        key=lambda d: (_extract_timestamp(d), os.path.getmtime(os.path.join(settings.BACKUP_DIR, d))),
+        key=lambda d: (_extract_timestamp(d), os.path.getmtime(os.path.join(root_dir, d))),
         reverse=True,
     )
     for old_dir in dirs[keep:]:
-        shutil.rmtree(os.path.join(settings.BACKUP_DIR, old_dir), ignore_errors=True)
+        shutil.rmtree(os.path.join(root_dir, old_dir), ignore_errors=True)
 
 
-def create_backup_snapshot(db: Session, prefix: str = "backup") -> dict:
+def _retention_for_prefix(prefix: str) -> int:
+    if prefix == "backup":
+        return settings.MAX_BACKUPS
+    if prefix == "auto_backup":
+        return settings.MAX_AUTO_BACKUPS
+    return 5
+
+
+def _validate_secondary_path(raw_path: Optional[str]) -> str:
+    path = (raw_path or "").strip()
+    if not path:
+        return ""
+    if not path.startswith("/"):
+        raise HTTPException(
+            status_code=422,
+            detail="Secondary backup path must be an absolute container path (e.g. /app/backups_secondary).",
+        )
+    resolved = os.path.realpath(path)
+    primary_real = os.path.realpath(settings.BACKUP_DIR)
+
+    if resolved == "/" or resolved == "/app":
+        raise HTTPException(status_code=422, detail="Cannot use root or /app as secondary backup path.")
+    if resolved == primary_real or resolved.startswith(primary_real + os.sep):
+        raise HTTPException(
+            status_code=422,
+            detail="Secondary backup path must be different from the primary backup folder.",
+        )
+    for blocked in BLOCKED_PATH_PREFIXES:
+        if resolved == blocked or resolved.startswith(blocked + os.sep):
+            raise HTTPException(status_code=422, detail=f"Path '{resolved}' is not allowed for backups.")
+    return resolved
+
+
+def _check_dir_writable(path: str) -> tuple[bool, Optional[str]]:
+    if not path:
+        return False, "No secondary path configured"
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, ".shadowdebt_write_test")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+        return True, None
+    except Exception as e:
+        return False, str(e)
+
+
+def _set_app_setting(db: Session, key: str, value: str):
+    db.execute(
+        text("""
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (:k, :v, NOW())
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        """),
+        {"k": key, "v": value},
+    )
+
+
+def get_auto_backup_config(db: Session) -> dict:
+    rows = db.execute(
+        text("SELECT key, value FROM app_settings WHERE key LIKE 'auto_backup_%'")
+    ).mappings().all()
+    kv = {r["key"]: r["value"] for r in rows}
+
+    enabled = str(kv.get("auto_backup_enabled", "false")).lower() == "true"
+    secondary_path = kv.get("auto_backup_secondary_path")
+    if secondary_path is None:
+        secondary_path = settings.SECONDARY_BACKUP_DIR
+
+    writable, write_error = _check_dir_writable(secondary_path) if secondary_path else (False, None)
+    return {
+        "enabled": enabled,
+        "secondary_path": secondary_path,
+        "secondary_writable": writable,
+        "secondary_error": write_error,
+        "schedule_hour": settings.WORKER_RUN_HOUR,
+        "last_run_at": kv.get("auto_backup_last_run_at") or None,
+        "last_run_date": kv.get("auto_backup_last_run_date") or None,
+        "last_status": kv.get("auto_backup_last_status") or None,
+        "last_error": kv.get("auto_backup_last_error") or None,
+    }
+
+
+def create_backup_snapshot(
+    db: Session,
+    prefix: str = "backup",
+    mirror_dir: Optional[str] = None,
+) -> dict:
     now_local = datetime.now().astimezone()
     timestamp = now_local.strftime("%Y%m%d_%H%M%S")
     dir_name = f"{prefix}_{timestamp}"
@@ -143,22 +256,86 @@ def create_backup_snapshot(db: Session, prefix: str = "backup") -> dict:
         shutil.rmtree(backup_dir, ignore_errors=True)
         raise RuntimeError(f"Database dump failed: {e}") from e
 
+    keep = _retention_for_prefix(prefix)
+    _prune_backups_in_dir(settings.BACKUP_DIR, prefix, keep)
+
+    # 4. Optional secondary mirror (keep primary intact even if secondary disk fails)
+    if mirror_dir:
+        try:
+            os.makedirs(mirror_dir, exist_ok=True)
+            mirror_target = os.path.join(mirror_dir, dir_name)
+            shutil.copytree(backup_dir, mirror_target)
+            _prune_backups_in_dir(mirror_dir, prefix, keep)
+            results["secondary_mirror"] = {
+                "status": "ok",
+                "path": mirror_target,
+            }
+        except Exception as e:
+            results["secondary_mirror"] = {
+                "status": "error",
+                "path": mirror_dir,
+                "error": str(e),
+            }
+
     backup_size = sum(
         os.path.getsize(os.path.join(dp, f))
         for dp, _, files in os.walk(backup_dir)
         for f in files
     )
 
-    _prune_backups(prefix, settings.MAX_BACKUPS if prefix == "backup" else 5)
+    overall_status = (
+        "partial"
+        if results.get("secondary_mirror", {}).get("status") == "error"
+        else "ok"
+    )
 
     return {
-        "status": "ok",
+        "status": overall_status,
         "timestamp": timestamp,
         "backup_dir": dir_name,
         "full_path": backup_dir,
         "size_kb": round(backup_size / 1024, 1),
         "results": results,
     }
+
+
+def run_scheduled_auto_backup(db: Session, force: bool = False) -> dict:
+    cfg = get_auto_backup_config(db)
+    today_str = date.today().isoformat()
+
+    if not force:
+        if not cfg["enabled"]:
+            return {"status": "skipped", "reason": "disabled"}
+        if cfg["last_run_date"] == today_str and cfg["last_status"] == "ok":
+            return {"status": "skipped", "reason": "already_ran_today"}
+
+    now_iso = datetime.now().astimezone().isoformat()
+    mirror_dir = cfg["secondary_path"] or None
+
+    try:
+        snapshot = create_backup_snapshot(db, prefix="auto_backup", mirror_dir=mirror_dir)
+        mirror_res = snapshot["results"].get("secondary_mirror")
+        if mirror_res and mirror_res.get("status") == "error":
+            status_val = "partial"
+            err_val = f"Primary saved, secondary mirror failed: {mirror_res.get('error')}"
+        else:
+            status_val = "ok"
+            err_val = ""
+
+        _set_app_setting(db, "auto_backup_last_run_at", now_iso)
+        _set_app_setting(db, "auto_backup_last_run_date", today_str)
+        _set_app_setting(db, "auto_backup_last_status", status_val)
+        _set_app_setting(db, "auto_backup_last_error", err_val)
+        db.commit()
+        return snapshot
+    except Exception as e:
+        db.rollback()
+        _set_app_setting(db, "auto_backup_last_run_at", now_iso)
+        _set_app_setting(db, "auto_backup_last_run_date", today_str)
+        _set_app_setting(db, "auto_backup_last_status", "error")
+        _set_app_setting(db, "auto_backup_last_error", str(e))
+        db.commit()
+        raise
 
 
 @router.post("/run")
@@ -169,11 +346,47 @@ def run_backup(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/auto-config")
+def read_auto_backup_config(db: Session = Depends(get_db)):
+    return get_auto_backup_config(db)
+
+
+@router.patch("/auto-config")
+def update_auto_backup_config(
+    payload: AutoBackupConfigUpdate,
+    db: Session = Depends(get_db),
+):
+    validated_path = _validate_secondary_path(payload.secondary_path)
+    if payload.enabled and validated_path:
+        writable, err = _check_dir_writable(validated_path)
+        if not writable:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Secondary path '{validated_path}' is not writable: {err}",
+            )
+
+    _set_app_setting(db, "auto_backup_enabled", "true" if payload.enabled else "false")
+    _set_app_setting(db, "auto_backup_secondary_path", validated_path)
+    db.commit()
+    return get_auto_backup_config(db)
+
+
+@router.post("/auto-run")
+def trigger_auto_backup_now(db: Session = Depends(get_db)):
+    try:
+        return JSONResponse(run_scheduled_auto_backup(db, force=True))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/list")
-def list_backups():
+def list_backups(db: Session = Depends(get_db)):
     backup_root = settings.BACKUP_DIR
     if not os.path.exists(backup_root):
         return []
+
+    cfg = get_auto_backup_config(db)
+    secondary_root = cfg.get("secondary_path") or ""
 
     entries = []
     for name in os.listdir(backup_root):
@@ -188,13 +401,16 @@ def list_backups():
                     size += sz
                     files.append({"name": f, "size_kb": round(sz / 1024, 1)})
             created = _extract_timestamp(name)
+            mirrored = bool(secondary_root and os.path.isdir(os.path.join(secondary_root, name)))
             entries.append((
                 created,
                 os.path.getmtime(full),
                 {
                     "name": name,
+                    "kind": _backup_kind(name),
                     "created": created,
                     "size_kb": round(size / 1024, 1),
+                    "mirrored": mirrored,
                     "files": files,
                     "path": full,
                 },
