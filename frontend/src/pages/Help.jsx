@@ -1,369 +1,518 @@
 import React, { useState } from 'react';
 
-function Help() {
-  const [activeTab, setActiveTab] = useState('user');
+const SECTIONS = [
+  { id: 'quick-start', title: '1. Quick Start & Navigation' },
+  { id: 'contacts', title: '2. Managing People & Banks' },
+  { id: 'loans', title: '3. Creating & Managing Loans' },
+  { id: 'payments', title: '4. Recording & Splitting Payments' },
+  { id: 'fees', title: '5. Fees, Penalties & Taxes' },
+  { id: 'preclose', title: '6. Pre-Closing, Cancelling & Bad Debt' },
+  { id: 'loan-tabs', title: '7. Loan Tabs, Documents & Statements' },
+  { id: 'interest', title: '8. How Interest & EMIs Are Calculated' },
+  { id: 'dashboard', title: '9. Dashboard, Charts & Monthly Snapshots' },
+  { id: 'targets', title: '10. Monthly Payment Targets' },
+  { id: 'alerts', title: '11. Alerts & Reminders' },
+  { id: 'backup-restore', title: '12. Backing Up & Restoring Your Data' },
+  { id: 'profile', title: '13. Profile, Theme & Account Security' },
+];
 
-  // --- Smooth Scroll Function ---
+export default function Help() {
+  const [query, setQuery] = useState('');
+
   const scrollToSection = (sectionId) => {
     const element = document.getElementById(sectionId);
     if (element) {
-      const yOffset = -25;
+      const yOffset = -20;
       const y = element.getBoundingClientRect().top + window.pageYOffset + yOffset;
       window.scrollTo({ top: y, behavior: 'smooth' });
     }
   };
 
-  // --- Inline Styles (Theme Aware) ---
-  const containerStyle = { maxWidth: 1100, margin: '0 auto', padding: '30px', paddingBottom: '120px' };
-
-  const tabContainerStyle = {
-    display: 'flex', gap: '15px', marginBottom: '30px',
-    borderBottom: '3px solid var(--border-color)', paddingBottom: '15px'
-  };
-
-  const getTabStyle = (tabName) => ({
-    padding: '14px 28px', fontSize: '17px', fontWeight: '800', cursor: 'pointer',
-    background: activeTab === tabName ? 'var(--text-link)' : 'transparent',
-    color: activeTab === tabName ? '#ffffff' : 'var(--text-secondary)',
-    border: 'none', borderRadius: '8px', transition: 'all 0.2s', letterSpacing: '0.5px'
-  });
-
-  const tocCardStyle = {
-    background: 'var(--bg-card)', borderRadius: 10, padding: 30, marginBottom: 40,
-    border: '1px solid var(--border-color)', borderTop: '5px solid var(--text-link)',
-    boxShadow: '0 4px 6px rgba(0,0,0,0.05)'
-  };
-
-  const tocItemStyle = {
-    color: 'var(--text-link)', cursor: 'pointer', fontWeight: '600',
-    fontSize: '15.5px', display: 'inline-block', textDecoration: 'none',
-    padding: '6px 0', transition: 'color 0.2s'
+  const containerStyle = {
+    maxWidth: 1020,
+    margin: '0 auto',
+    paddingBottom: 90,
   };
 
   const cardStyle = {
-    background: 'var(--bg-card)', borderRadius: 14, padding: 40, marginBottom: 35,
-    border: '1px solid var(--border-color)', boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
+    background: 'var(--bg-card)',
+    borderRadius: 12,
+    padding: '26px 30px',
+    marginBottom: 22,
+    border: '1px solid var(--border-color)',
   };
 
   const h2Style = {
-    fontSize: 26, fontWeight: 800, marginBottom: 20, color: 'var(--text-primary)',
-    borderBottom: '3px solid var(--border-color)', paddingBottom: '12px'
+    fontSize: 20,
+    fontWeight: 700,
+    color: 'var(--text-primary)',
+    marginBottom: 14,
+    paddingBottom: 10,
+    borderBottom: '1px solid var(--border-color)',
   };
 
-  const h3Style = { fontSize: 20, fontWeight: 800, marginTop: 35, marginBottom: 15, color: 'var(--text-primary)' };
-
-  const pStyle = { fontSize: 16, color: 'var(--text-secondary)', lineHeight: 1.8, marginBottom: 18, textAlign: 'justify' };
-  const ulStyle = { ...pStyle, paddingLeft: 28, margin: '15px 0 25px 0' };
-  const liStyle = { marginBottom: '10px' };
-
-  const codeStyle = {
-    fontFamily: 'monospace', background: 'var(--bg-tertiary)', padding: '3px 8px',
-    borderRadius: '5px', border: '1px solid var(--border-color)', fontSize: '14px', color: '#e83e8c'
+  const h3Style = {
+    fontSize: 15,
+    fontWeight: 700,
+    color: 'var(--text-primary)',
+    marginTop: 18,
+    marginBottom: 8,
   };
 
-  const preBlockStyle = {
-    fontFamily: 'monospace', background: 'var(--bg-tertiary)', padding: '20px',
-    borderRadius: '8px', border: '1px solid var(--border-color)', fontSize: '14px',
-    overflowX: 'auto', color: 'var(--text-secondary)', marginBottom: '20px', lineHeight: 1.6
+  const pStyle = {
+    fontSize: 14,
+    color: 'var(--text-secondary)',
+    lineHeight: 1.7,
+    marginBottom: 12,
   };
 
-  const highlightStyle = { fontWeight: '800', color: 'var(--text-primary)' };
+  const listStyle = {
+    fontSize: 14,
+    color: 'var(--text-secondary)',
+    lineHeight: 1.7,
+    paddingLeft: 22,
+    marginBottom: 12,
+  };
+
+  const liStyle = { marginBottom: 6 };
+
+  const tipStyle = {
+    background: 'var(--bg-tertiary)',
+    borderLeft: '4px solid var(--text-link)',
+    borderRadius: 8,
+    padding: '12px 16px',
+    marginTop: 12,
+    marginBottom: 12,
+    fontSize: 13,
+    color: 'var(--text-secondary)',
+    lineHeight: 1.6,
+  };
+
+  const warnStyle = {
+    background: 'var(--alert-yellow-bg)',
+    borderLeft: '4px solid #f59e0b',
+    borderRadius: 8,
+    padding: '12px 16px',
+    marginTop: 12,
+    marginBottom: 12,
+    fontSize: 13,
+    color: 'var(--text-primary)',
+    lineHeight: 1.6,
+  };
+
+  const strongStyle = { color: 'var(--text-primary)', fontWeight: 600 };
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleToc = SECTIONS.filter(
+    (s) => !normalizedQuery || s.title.toLowerCase().includes(normalizedQuery)
+  );
 
   return (
     <div style={containerStyle}>
-      <h1 style={{ fontSize: 42, fontWeight: 900, marginBottom: 10, color: 'var(--text-primary)', letterSpacing: '-1px' }}>The Comprehensive Master Manual</h1>
-      <p style={{ color: 'var(--text-secondary)', marginBottom: 40, fontSize: 18, lineHeight: 1.6 }}>
-        The exhaustive, unabridged reference guide detailing every mathematical calculation, strict ledger rule, database constraint, and infrastructure architecture within the Personal Loan Tracker.
-      </p>
-
-      {/* --- TAB SELECTOR --- */}
-      <div style={tabContainerStyle}>
-        <button style={getTabStyle('user')} onClick={() => setActiveTab('user')}>📖 The Big Book (Complete User Manual)</button>
-        <button style={getTabStyle('dev')} onClick={() => setActiveTab('dev')}>⚙️ The Under-the-Hood Architecture</button>
+      <div className="page-header" style={{ marginBottom: 20 }}>
+        <div>
+          <div className="page-title">Help &amp; User Guide</div>
+          <div className="page-sub">
+            Step-by-step instructions for tracking loans, payments, interest, targets, and backups in Shadow Debt
+          </div>
+        </div>
       </div>
 
-      {/* ========================================== */}
-      {/* USER GUIDE TAB (THE BIG BOOK)              */}
-      {/* ========================================== */}
-      {activeTab === 'user' && (
-        <div className="fade-in">
-
-          <div style={tocCardStyle}>
-            <h2 style={{ fontSize: 20, fontWeight: 900, marginBottom: 20, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '1px' }}>
-              📚 Master Index
-            </h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '15px' }}>
-              <ul style={{ listStyleType: 'none', padding: 0, margin: 0 }}>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-intro')}>1. Core Concepts & The Math Engine</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-ui')}>2. Interface & Global Navigation</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-dashboard')}>3. Dashboard Mechanics & Data Aggregation</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-people')}>4. The Borrower Database (People)</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-loans')}>5. Exhaustive Loan Lifecycle Management</span></li>
-              </ul>
-              <ul style={{ listStyleType: 'none', padding: 0, margin: 0 }}>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-payments')}>6. Audited Ledger Payments & Penalty Logic</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-alerts')}>7. Asynchronous Notification & Alert System</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-targets')}>8. Dashboard Month Filter & Financial Target Setting</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-attachments')}>9. Secure Document Vault & Attachments</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('user-backups')}>10. Data Sovereignty: Backups & Restore</span></li>
-              </ul>
-            </div>
+      {/* Quick Jump Index */}
+      <div
+        style={{
+          ...cardStyle,
+          borderTop: '4px solid var(--text-link)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
+            Quick Jump Guide
           </div>
-
-          <div id="user-intro" style={cardStyle}>
-            <h2 style={h2Style}>1. Core Concepts & The Math Engine</h2>
-            <p style={pStyle}>
-              The Personal Loan Tracker is not a simple spreadsheet; it is a rigid, mathematically sound financial CRM (Customer Relationship Manager). Before utilizing the software to manage real-world capital, operators must thoroughly understand the four foundational pillars that govern the backend math engine. The application relies on strict adherence to these definitions to ensure that financial histories remain perfectly balanced over years of data entry.
-            </p>
-            <ul style={ulStyle}>
-              <li style={liStyle}><span style={highlightStyle}>Principal (P):</span> The absolute initial capital disbursed to the borrower. This number forms the baseline of all subsequent calculations. It must represent the exact amount of cash handed over, prior to any fees or advanced interest deductions.</li>
-              <li style={liStyle}><span style={highlightStyle}>Interest Rate (R):</span> The cost of borrowing, strictly represented as an Annual Percentage Rate (APR). The backend engine automatically divides this annual rate by 12 to calculate the accurate monthly burden when generating EMI schedules.</li>
-              <li style={liStyle}><span style={highlightStyle}>Duration (N):</span> The lifespan of the contract, strictly measured in sequential 30-day blocks (months). A one-year loan must be entered as 12.</li>
-              <li style={liStyle}><span style={highlightStyle}>Equated Monthly Installment (EMI):</span> The core mathematical output of the system. The application uses the standard amortized loan formula: <code style={codeStyle}>EMI = [P x R x (1+R)^N] / [(1+R)^N - 1]</code>. This determines the exact, non-negotiable amount the borrower is expected to deliver every 30 days to systematically reduce their principal and interest to precisely zero by the end of the duration.</li>
-            </ul>
-          </div>
-
-          <div id="user-ui" style={cardStyle}>
-            <h2 style={h2Style}>2. Interface & Global Navigation</h2>
-            <p style={pStyle}>
-              The application utilizes a persistent left-hand sidebar to ensure global navigation is always accessible regardless of the user's current depth within a specific loan or borrower profile. This menu acts as the primary routing mechanism for the React frontend, allowing seamless, single-page transitions without requiring full browser reloads.
-            </p>
-            <p style={pStyle}>
-              Furthermore, the sidebar houses the <strong>System Alert Badge</strong>. This red numerical indicator is tied directly to the background Python worker. When the badge appears, it indicates that a temporal event has occurred—such as a borrower crossing a payment deadline—requiring immediate manual intervention. Finally, at the very base of the navigation panel, users will find the <strong>Theme Toggle</strong>. This button seamlessly alters the CSS variables across the entire application, swapping the interface from a high-contrast Light Mode to a low-luminosity Dark Mode, which drastically reduces eye strain during late-night auditing sessions. The application inherently remembers this preference across sessions.
-            </p>
-          </div>
-
-          <div id="user-dashboard" style={cardStyle}>
-            <h2 style={h2Style}>3. Dashboard Mechanics & Data Aggregation</h2>
-            <p style={pStyle}>
-              The Dashboard serves as the central intelligence hub of the application. It does not simply list data; it aggressively queries the PostgreSQL database, compiling millions of potential data points into critical financial metrics designed to give you an instantaneous snapshot of your total lending portfolio, grouped separately per currency.
-            </p>
-            <h3 style={h3Style}>The Aggregation Metrics</h3>
-            <ul style={ulStyle}>
-              <li style={liStyle}><span style={highlightStyle}>Active Loans:</span> This is a live count of all database entries in the Loans table where the remaining balance is strictly greater than zero. Closed loans, or loans that have been pre-closed via early payments, are instantly filtered out of this metric.</li>
-              <li style={liStyle}><span style={highlightStyle}>Total Outstanding Balance:</span> The most critical number on the board. The system loops through active loans per currency and sums their remaining balances. This represents your total illiquid net worth currently held by external borrowers.</li>
-              <li style={liStyle}><span style={highlightStyle}>Collected This Month:</span> A temporally-bound metric. The system calculates the sum of all payments logged in the database where the payment date falls within the selected month, grouped cleanly per currency.</li>
-            </ul>
-          </div>
-
-          <div id="user-people" style={cardStyle}>
-            <h2 style={h2Style}>4. The Borrower Database (People)</h2>
-            <p style={pStyle}>
-              A fundamental rule of this application's database architecture is that a "Loan" cannot exist in a vacuum; it must be permanently bound to a "Person" via a Foreign Key relationship. This ensures that even if a borrower takes out five different loans over a ten-year period, all of their financial history is tethered to a single, centralized profile.
-            </p>
-            <h3 style={h3Style}>Profile Creation & Immutability</h3>
-            <p style={pStyle}>
-              To initiate a new lending relationship, navigate to the <strong>People</strong> tab and execute the "Add Person" command. You are required to input their Full Name, Phone Number, Email, and physical Address. Accuracy here is paramount. If you enter two individuals with the name "John Smith," the system will treat them as entirely separate entities.
-            </p>
-            <p style={pStyle}>
-              If a borrower's real-world circumstances change (e.g., they acquire a new phone number or move to a new house), you do not need to delete them. You simply open their profile and execute the <strong>Edit</strong> command. Because the database links loans to the user's invisible ID number rather than their text name, updating their contact information will instantly and safely cascade across every single active and historical loan attached to them, preserving data integrity.
-            </p>
-          </div>
-
-          <div id="user-loans" style={cardStyle}>
-            <h2 style={h2Style}>5. Exhaustive Loan Lifecycle Management</h2>
-            <p style={pStyle}>
-              The Loan module is where the core financial contracts are generated, monitored, and eventually retired. The lifecycle of a loan is rigidly structured to prevent accounting errors and ensure that neither the lender nor the borrower is subjected to miscalculated interest.
-            </p>
-            <h3 style={h3Style}>Initiation Phase (Creating the Contract)</h3>
-            <p style={pStyle}>
-              Upon clicking "New Loan," the user is prompted to select a pre-existing borrower. You then input the Principal, Rate, and Duration. At the exact moment you click submit, the FastAPI backend intercepts the data, runs the amortization algorithm, calculates the precise EMI, and commits the contract to the database. The loan is immediately flagged with an <code style={codeStyle}>ACTIVE</code> status. The system also calculates the 'Total Payable' amount, which represents the Principal plus the lifetime accumulation of interest.
-            </p>
-            <h3 style={h3Style}>The Mechanics of Pre-Closure</h3>
-            <p style={pStyle}>
-              Often, borrowers experience a windfall of cash and wish to terminate the debt prematurely. This is known as a Pre-Closure. The system handles this gracefully without requiring complex manual overrides. To pre-close a loan, simply view the exact numerical value listed under the <strong>Remaining Balance</strong> metric on the loan's detail page (or generate a Pre-Close Quote). You then log a payment or execute pre-closure for that exact amount. The backend engine will instantly detect that the remaining balance has been reduced to zero, assign a <code style={codeStyle}>SETTLED</code> status, and auto-dismiss open due/overdue alerts for that specific contract.
-            </p>
-          </div>
-
-          <div id="user-payments" style={cardStyle}>
-            <h2 style={h2Style}>6. Audited Ledger Payments & Penalty Logic</h2>
-            <p style={pStyle}>
-              The payment system operates on an audited accounting ledger. Every financial adjustment is tracked automatically so you maintain a transparent, verifiable history of all money entering or leaving a loan contract.
-            </p>
-            <h3 style={h3Style}>Executing, Editing & Deleting a Payment</h3>
-            <p style={pStyle}>
-              When cash is physically handed to you, or a bank transfer clears your account, record it on the loan page using the <strong>Add Payment</strong> interface. If a mistake is made—such as a typo in the payment amount, date, principal/interest split, or payment method—payments can be <strong>edited or deleted</strong> directly from the loan's payment history. Every creation, edit, or deletion is permanently recorded in the loan's <strong>Audit Log</strong> (capturing the before-and-after values), and the loan's paid totals, remaining balance, and status are automatically recalculated.
-            </p>
-            <h3 style={h3Style}>The Penalty & Charge Engine</h3>
-            <p style={pStyle}>
-              Borrowers occasionally incur penalties due to bounced checks, late payments, or contractual breaches. Instead of creating a separate "Penalty Loan," the system allows you to attach fees and charges directly to the existing contract. By adding a fee with a description and amount, the backend incorporates that charge into the contract accounting, ensuring it is tracked alongside principal and interest until settled or waived.
-            </p>
-          </div>
-
-          <div id="user-alerts" style={cardStyle}>
-            <h2 style={h2Style}>7. Asynchronous Notification & Alert System</h2>
-            <p style={pStyle}>
-              A CRM is impractical if it requires manually checking every profile daily to see who owes money. To solve this, the application features an isolated, asynchronous Python background worker container (<code style={codeStyle}>shadowdebt_worker</code>) that operates independently of the web interface.
-            </p>
-            <p style={pStyle}>
-              The background worker runs <strong>daily (every 24 hours)</strong> to process interest accrual and scan all open loans in PostgreSQL. It checks both <strong>dynamic EMI schedules</strong> and <strong>final loan due dates</strong> against the configured <code style={codeStyle}>ALERT_LEAD_DAYS</code> window (default <strong>7 days</strong>). Upcoming installments or due dates within that lead window generate a <code style={codeStyle}>due_soon</code> alert, while missed EMI schedules or past-due contracts generate an <code style={codeStyle}>overdue</code> alert. When you dismiss an alert in the UI, it is keyed to that specific event date and remains <strong>permanently dismissed for that event</strong> rather than reappearing on the next daily run.
-            </p>
-          </div>
-
-          <div id="user-targets" style={cardStyle}>
-            <h2 style={h2Style}>8. Dashboard Month Filter & Financial Target Setting</h2>
-            <p style={pStyle}>
-              Beyond tracking active balances, the Dashboard combines monthly collection targets with a Month and Year selector so you can inspect cohort performance and monthly target progress without mixing currencies.
-            </p>
-            <h3 style={h3Style}>Monthly Targets & Per-Currency Totals</h3>
-            <p style={pStyle}>
-              On the Dashboard, you can set a <strong>Monthly Target</strong> per currency (for example, setting a monthly collection target in INR or USD). As payments are recorded for that month, the target progress bar updates to reflect collection progress for that specific currency. Across the Dashboard, all portfolio totals—such as principal lent, principal borrowed, collected amounts, and outstanding balances—are <strong>grouped separately per currency</strong> so multi-currency portfolios never distort totals by adding different currencies together.
-            </p>
-            <h3 style={h3Style}>The Dashboard Month Picker</h3>
-            <p style={pStyle}>
-              Located at the top of the Dashboard is a Month and Year dropdown selector, defaulting to the current month. Changing this selector filters the Dashboard's monthly loan activity to <strong>loans issued in that selected month</strong> while simultaneously loading your <strong>monthly target progress for that specific month</strong>, making it easy to review monthly origination volume and collection targets over time.
-            </p>
-          </div>
-
-          <div id="user-attachments" style={cardStyle}>
-            <h2 style={h2Style}>9. Secure Document Vault (Attachments)</h2>
-            <p style={pStyle}>
-              Paper contracts degrade, get lost, or are destroyed. The software includes a local document vault to permanently tether supporting evidence to person and loan records.
-            </p>
-            <p style={pStyle}>
-              On any Person or Loan details page, you can upload supporting files such as signed agreements, government ID images, and payment receipts. Uploads are strictly restricted to <strong>JPG, PNG, WEBP, and PDF</strong> formats and are validated on the backend by inspecting the actual <strong>file signature (magic bytes)</strong> rather than trusting file extensions alone. Validated files are stored locally on the server inside <code style={codeStyle}>/app/uploads</code> (persisted via Docker volume) and are never sent to third-party cloud storage. Files are served exclusively through <strong>authenticated download endpoints</strong> with <code style={codeStyle}>Content-Disposition: attachment</code> headers so unauthorized users cannot access them and browsers treat downloads safely.
-            </p>
-          </div>
-
-          <div id="user-backups" style={cardStyle}>
-            <h2 style={h2Style}>10. Data Sovereignty: Backups & Restore</h2>
-            <p style={pStyle}>
-              Because this application is self-hosted and isolated from external cloud storage, regular backups ensure you can recover cleanly from hardware failure or accidental changes.
-            </p>
-            <h3 style={h3Style}>The Backup Paradigm</h3>
-            <p style={pStyle}>
-              Navigating to the <strong>Backup</strong> tab and triggering a backup creates a <strong>timestamped server folder</strong> inside <code style={codeStyle}>/app/backups</code> containing three artifacts: a complete JSON export (<code style={codeStyle}>data_*.json</code>), a full PostgreSQL SQL dump (<code style={codeStyle}>database_*.sql</code>), and a copy of all uploaded files from <code style={codeStyle}>/app/uploads</code>. You can download any backup snapshot directly from the UI as a single portable <code style={codeStyle}>.zip</code> archive for offsite storage.
-            </p>
-            <h3 style={h3Style}>Atomic JSON Restore & Safety Snapshot</h3>
-            <p style={pStyle}>
-              To restore data, upload a previously exported <code style={codeStyle}>data_*.json</code> file in the <strong>Restore</strong> tab. Before modifying any live records, the backend automatically creates a <strong>pre-restore safety backup</strong> on the server. The JSON restore then executes <strong>atomically inside a single database transaction</strong>—repopulating persons, loans, fees, payments, ledger entries, alerts, audit logs, and targets—so if any validation or constraint error occurs, the entire transaction rolls back cleanly without leaving partial data.
-            </p>
-          </div>
+          <input
+            className="input"
+            style={{ maxWidth: 280 }}
+            placeholder="Filter topics (e.g. payment, EMI, backup)..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </div>
-      )}
 
-      {/* ========================================== */}
-      {/* DEVELOPER GUIDE TAB (ARCHITECTURE)         */}
-      {/* ========================================== */}
-      {activeTab === 'dev' && (
-        <div className="fade-in">
-
-          <div style={tocCardStyle}>
-            <h2 style={{ fontSize: 20, fontWeight: 900, marginBottom: 20, color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '1px' }}>
-              ⚙️ Developer Index
-            </h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '15px' }}>
-              <ul style={{ listStyleType: 'none', padding: 0, margin: 0 }}>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-architecture')}>1. Microservices Architecture (The 5 Containers)</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-network')}>2. The Network Flow (Journey of a Packet)</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-frontend')}>3. Frontend Codebase Breakdown (React + Vite)</span></li>
-              </ul>
-              <ul style={{ listStyleType: 'none', padding: 0, margin: 0 }}>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-backend')}>4. Backend Codebase Breakdown (FastAPI + Python)</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-database')}>5. Database Mechanics & Background Worker</span></li>
-                <li style={liStyle}><span style={tocItemStyle} onClick={() => scrollToSection('dev-docker')}>6. DevOps, Migrations & Deployment Traps</span></li>
-              </ul>
-            </div>
-          </div>
-
-          <div id="dev-architecture" style={cardStyle}>
-            <h2 style={h2Style}>1. Microservices Architecture (The 5 Containers)</h2>
-            <p style={pStyle}>
-              This project uses a containerized <strong>Microservices Architecture</strong> orchestrated by Docker Compose, split into 5 specialized <code style={codeStyle}>shadowdebt_*</code> containers on an isolated internal bridge network:
-            </p>
-            <ul style={ulStyle}>
-              <li style={liStyle}><span style={highlightStyle}>1. <code style={codeStyle}>shadowdebt_nginx</code> (Reverse Proxy):</span> The front-line gateway listening on host port <code style={codeStyle}>54316</code> (mapped to container port <code style={codeStyle}>80</code>). It routes <code style={codeStyle}>/api/</code> and <code style={codeStyle}>/health</code> requests to the FastAPI backend and serves all frontend routes from the static frontend Nginx container.</li>
-              <li style={liStyle}><span style={highlightStyle}>2. <code style={codeStyle}>shadowdebt_frontend</code> (Static Production Nginx):</span> A multi-stage Docker build (<code style={codeStyle}>node:20-alpine</code> builder into <code style={codeStyle}>nginx:1.25-alpine</code>) that compiles the React/Vite app with <code style={codeStyle}>npm run build</code> and serves the minified static bundle on internal port <code style={codeStyle}>80</code> with SPA fallback routing.</li>
-              <li style={liStyle}><span style={highlightStyle}>3. <code style={codeStyle}>shadowdebt_backend</code> (FastAPI + Python 3.12):</span> The API and financial engine running on <code style={codeStyle}>python:3.12-slim</code> with Uvicorn, handling authentication, Pydantic validation, amortization math, PDF/XLSX/TXT statement exports, backups, and SQLAlchemy ORM persistence.</li>
-              <li style={liStyle}><span style={highlightStyle}>4. <code style={codeStyle}>shadowdebt_db</code> (PostgreSQL 16):</span> The relational database persisting all tables, enums, and ledger records in the <code style={codeStyle}>postgres_data</code> volume.</li>
-              <li style={liStyle}><span style={highlightStyle}>5. <code style={codeStyle}>shadowdebt_worker</code> (Python 3.12 Worker):</span> The asynchronous background container running <code style={codeStyle}>python -m app.worker</code> on a 24-hour loop to process daily interest accrual and generate due-soon/overdue alerts.</li>
-            </ul>
-          </div>
-
-          <div id="dev-network" style={cardStyle}>
-            <h2 style={h2Style}>2. The Network Flow (Journey of a Packet)</h2>
-            <p style={pStyle}>
-              To understand how data traverses the internal Docker bridge network, trace the chronological journey of a request when a user adds a new loan via the UI:
-            </p>
-            <ol style={ulStyle}>
-              <li style={liStyle}><strong>The Browser:</strong> The user submits the form in the React UI. Axios sends a POST request with a JSON payload and Bearer token to <code style={codeStyle}>http://localhost:54316/api/loans/</code> (or your configured host/domain on port <code style={codeStyle}>54316</code>).</li>
-              <li style={liStyle}><strong>Nginx Gateway (<code style={codeStyle}>shadowdebt_nginx</code> on Port 54316):</strong> Nginx receives the packet on host port <code style={codeStyle}>54316</code>, matches the <code style={codeStyle}>/api/</code> location block, strips the <code style={codeStyle}>/api/</code> prefix, and proxies the request internally to <code style={codeStyle}>http://backend:8000/</code>.</li>
-              <li style={liStyle}><strong>FastAPI Backend (<code style={codeStyle}>shadowdebt_backend</code> on Port 8000):</strong> FastAPI verifies the JWT token, validates the request body against the <code style={codeStyle}>LoanCreate</code> Pydantic schema (returning HTTP 422 on invalid types or values), and computes the EMI and balance fields.</li>
-              <li style={liStyle}><strong>SQLAlchemy ORM:</strong> SQLAlchemy translates the ORM models (registered centrally via <code style={codeStyle}>app/models/__init__.py</code>) into parameterized SQL statements sent over the internal Docker network to <code style={codeStyle}>shadowdebt_db:5432</code>.</li>
-              <li style={liStyle}><strong>PostgreSQL (<code style={codeStyle}>shadowdebt_db</code>):</strong> PostgreSQL commits the loan and audit log entries to disk and returns the created record back through FastAPI and Nginx to the browser, which updates the UI and displays a confirmation toast.</li>
-            </ol>
-          </div>
-
-          <div id="dev-frontend" style={cardStyle}>
-            <h2 style={h2Style}>3. Frontend Codebase Breakdown (React + Vite)</h2>
-            <p style={pStyle}>
-              The presentation layer lives in <code style={codeStyle}>/frontend</code>. Built with React 18 and Vite 5, it compiles into static HTML, CSS, and JavaScript assets served by Nginx in production.
-            </p>
-            <h3 style={h3Style}>Crucial Directory Structures:</h3>
-            <ul style={ulStyle}>
-              <li style={liStyle}><strong><code style={codeStyle}>src/pages/</code>:</strong> Full-screen route views including Dashboard, People, PersonDetail, Loans, LoanDetail, Alerts, BackupRestore, and Help.</li>
-              <li style={liStyle}><strong><code style={codeStyle}>src/components/</code>:</strong> Shared UI components such as <code style={codeStyle}>Layout.jsx</code>, navigation sidebar, alert badges, and reusable modals.</li>
-              <li style={liStyle}><strong><code style={codeStyle}>src/utils/api.js</code>:</strong> Centralized Axios client configured with <code style={codeStyle}>baseURL: '/api'</code> and request/response interceptors that attach the auth token and handle <code style={codeStyle}>401</code> session expiry cleanly across any host or port.</li>
-              <li style={liStyle}><strong><code style={codeStyle}>nginx.spa.conf</code> & <code style={codeStyle}>Dockerfile</code>:</strong> Builds the production <code style={codeStyle}>dist/</code> bundle and configures Nginx with <code style={codeStyle}>try_files $uri $uri/ /index.html</code> so client-side React Router paths reload cleanly.</li>
-            </ul>
-          </div>
-
-          <div id="dev-backend" style={cardStyle}>
-            <h2 style={h2Style}>4. Backend Codebase Breakdown (FastAPI + Python 3.12)</h2>
-            <p style={pStyle}>
-              The backend engine lives in <code style={codeStyle}>/backend</code> and runs on Python 3.12 with FastAPI, SQLAlchemy 2.0, Pydantic 2, PyJWT, and Alembic.
-            </p>
-            <h3 style={h3Style}>The Core Layers:</h3>
-            <ul style={ulStyle}>
-              <li style={liStyle}><strong>Models (<code style={codeStyle}>app/models/</code>):</strong> Individual SQLAlchemy model modules (<code style={codeStyle}>person.py</code>, <code style={codeStyle}>loan.py</code>, <code style={codeStyle}>loan_fee.py</code>, <code style={codeStyle}>payment.py</code>, <code style={codeStyle}>interest_ledger.py</code>, <code style={codeStyle}>attachment.py</code>, <code style={codeStyle}>alert.py</code>, <code style={codeStyle}>audit_log.py</code>, <code style={codeStyle}>target.py</code>) imported centrally in <code style={codeStyle}>app/models/__init__.py</code> so SQLAlchemy mappers are always registered in FastAPI, Alembic, and the worker.</li>
-              <li style={liStyle}><strong>Schemas (<code style={codeStyle}>app/schemas/</code>):</strong> Pydantic v2 request/response models enforcing strict input validation, enum checks, and clean serialization.</li>
-              <li style={liStyle}><strong>Routers & Services (<code style={codeStyle}>app/api/</code> & <code style={codeStyle}>app/services/</code>):</strong> FastAPI routers delegate business logic (amortization schedules, pre-close quotes, payment recalculations, Unicode PDF/XLSX/TXT statements, magic-byte attachment checks, and atomic backups/restores) to dedicated service modules.</li>
-            </ul>
-          </div>
-
-          <div id="dev-database" style={cardStyle}>
-            <h2 style={h2Style}>5. Database Mechanics & Background Worker</h2>
-
-            <h3 style={h3Style}>Schema Migrations with Alembic</h3>
-            <p style={pStyle}>
-              Initial bootstrap SQL scripts in <code style={codeStyle}>/docker-entrypoint-initdb.d/</code> only execute when <code style={codeStyle}>shadowdebt_db</code> initializes an empty volume for the first time. For all ongoing schema changes on an existing database, the project uses <strong>Alembic</strong> migrations rather than destructive volume resets.
-            </p>
-            <p style={pStyle}>
-              After pulling updated backend code or adding a new Alembic revision, apply migrations in place without losing data by running:
-            </p>
-            <pre style={preBlockStyle}>docker exec shadowdebt_backend alembic upgrade head</pre>
-
-            <h3 style={h3Style}>The Asynchronous Worker (<code style={codeStyle}>shadowdebt_worker</code>)</h3>
-            <p style={pStyle}>
-              Because HTTP APIs only execute when a client sends a request, <code style={codeStyle}>app/worker.py</code> runs inside <code style={codeStyle}>shadowdebt_worker</code> on a 24-hour cycle (<code style={codeStyle}>time.sleep(86400)</code>). Each cycle opens a SQLAlchemy session, runs <code style={codeStyle}>accrue_interest(db)</code> and <code style={codeStyle}>generate_alerts(db)</code>, upserts event-keyed alerts for upcoming or overdue EMIs and due dates, auto-dismisses stale alerts on closed loans, and closes the session cleanly.
-            </p>
-          </div>
-
-          <div id="dev-docker" style={cardStyle}>
-            <h2 style={h2Style}>6. DevOps, Migrations & Deployment Traps</h2>
-            <p style={pStyle}>
-              When deploying or upgrading the <code style={codeStyle}>shadowdebt_*</code> stack, keep these operational rules in mind:
-            </p>
-
-            <h3 style={h3Style}>Trap 1: Missing or Weak <code style={codeStyle}>.env</code> Secrets</h3>
-            <p style={pStyle}>
-              Database credentials, <code style={codeStyle}>JWT_SECRET_KEY</code>, and admin password hashes are loaded from <code style={codeStyle}>.env</code> (which is excluded from Git). Before starting the stack on a new host, copy <code style={codeStyle}>.env.example</code> to <code style={codeStyle}>.env</code> and configure strong secrets.
-            </p>
-
-            <h3 style={h3Style}>Trap 2: Host Port Collisions (<code style={codeStyle}>54316</code>)</h3>
-            <p style={pStyle}>
-              <code style={codeStyle}>shadowdebt_nginx</code> publishes port <code style={codeStyle}>54316:80</code> on the host. If port <code style={codeStyle}>54316</code> is already bound by another service on your server, update the host-side port mapping in <code style={codeStyle}>docker-compose.yml</code> and reload the stack.
-            </p>
-
-            <h3 style={h3Style}>Trap 3: Rebuilding Production Images & Running Alembic</h3>
-            <p style={pStyle}>
-              Both <code style={codeStyle}>shadowdebt_backend</code> (Python 3.12 + Uvicorn + <code style={codeStyle}>fonts-dejavu-core</code>) and <code style={codeStyle}>shadowdebt_frontend</code> (multi-stage Vite build served by Nginx) bake application code into immutable Docker images at build time. Whenever frontend or backend code changes, rebuild the images (<code style={codeStyle}>docker compose up -d --build</code>) and run <code style={codeStyle}>docker exec shadowdebt_backend alembic upgrade head</code>—never run <code style={codeStyle}>docker compose down -v</code> unless you intentionally want to wipe <code style={codeStyle}>postgres_data</code>, <code style={codeStyle}>uploads</code>, and <code style={codeStyle}>backups</code>.
-            </p>
-          </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gap: '8px 18px',
+          }}
+        >
+          {visibleToc.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              onClick={() => scrollToSection(section.id)}
+              style={{
+                background: 'none',
+                border: 'none',
+                textAlign: 'left',
+                padding: '6px 4px',
+                cursor: 'pointer',
+                color: 'var(--text-link)',
+                fontSize: 14,
+                fontWeight: 600,
+              }}
+            >
+              {section.title}
+            </button>
+          ))}
         </div>
-      )}
+      </div>
+
+      {/* 1. Quick Start */}
+      <div id="quick-start" style={cardStyle}>
+        <h2 style={h2Style}>1. Quick Start &amp; Navigation</h2>
+        <p style={pStyle}>
+          Shadow Debt helps you keep track of both money you have <span style={strongStyle}>lent out</span> and money you have <span style={strongStyle}>borrowed</span>, along with repayments, interest, fees, documents, and debt-free goals.
+        </p>
+
+        <h3 style={h3Style}>Recommended First-Time Setup (3 Steps)</h3>
+        <ol style={listStyle}>
+          <li style={liStyle}>
+            <span style={strongStyle}>Add a Contact first:</span> Open <span style={strongStyle}>People</span> in the left sidebar and add the person or bank involved in your loan.
+          </li>
+          <li style={liStyle}>
+            <span style={strongStyle}>Create the Loan:</span> Open <span style={strongStyle}>Loans</span>, click <span style={strongStyle}>+ New Loan</span>, pick that contact, and enter the amount, date, and interest terms.
+          </li>
+          <li style={liStyle}>
+            <span style={strongStyle}>Record Payments as they happen:</span> Open any loan and click <span style={strongStyle}>+ Add Payment</span> whenever money is paid or received. Your balance, interest, and status update automatically.
+          </li>
+        </ol>
+
+        <h3 style={h3Style}>Left Sidebar Overview</h3>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Dashboard:</span> Your live portfolio summary, 18-month trend chart, targets, overdue/upcoming loans, and historical month snapshots.</li>
+          <li style={liStyle}><span style={strongStyle}>People:</span> Directory of friends, family, colleagues, and banks/institutions you lend to or borrow from.</li>
+          <li style={liStyle}><span style={strongStyle}>Loans:</span> Complete list of all loans with search, filters, CSV export, and quick creation.</li>
+          <li style={liStyle}><span style={strongStyle}>Alerts:</span> Upcoming EMI reminders, overdue notices, and partial payment updates. The red badge shows how many active alerts need attention.</li>
+          <li style={liStyle}><span style={strongStyle}>Backup &amp; Restore:</span> Save portable copies of your data and documents, or restore from a previous backup.</li>
+          <li style={liStyle}><span style={strongStyle}>Bottom Footer:</span> Click your name for <span style={strongStyle}>Settings &amp; Profile</span>, switch between <span style={strongStyle}>Light / Dark</span> mode, or <span style={strongStyle}>Logout</span>.</li>
+        </ul>
+      </div>
+
+      {/* 2. People */}
+      <div id="contacts" style={cardStyle}>
+        <h2 style={h2Style}>2. Managing People &amp; Banks</h2>
+        <p style={pStyle}>
+          Every loan must be linked to a contact. Keeping all loans under one contact lets you see your total history and net balance with that person or bank in one place.
+        </p>
+
+        <h3 style={h3Style}>How to Add a Person or Bank</h3>
+        <ol style={listStyle}>
+          <li style={liStyle}>Go to <span style={strongStyle}>People</span> in the sidebar and click <span style={strongStyle}>+ Add Contact</span>.</li>
+          <li style={liStyle}>
+            Choose the contact type at the top of the form:
+            <ul style={{ ...listStyle, marginTop: 6, marginBottom: 4 }}>
+              <li><span style={strongStyle}>Individual:</span> For friends, family, or colleagues. Includes Nickname, Relationship, Date of Birth, National ID, ID Expiry, KYC Status, Trust Score (0–100), and Emergency Contact.</li>
+              <li><span style={strongStyle}>Institution / Bank:</span> For banks, credit cards, or formal lenders. Keeps the form focused on Institution Name, Support Phone, Support Email, Branch Address, and Account Notes (such as IFSC or loan account numbers).</li>
+            </ul>
+          </li>
+          <li style={liStyle}>Fill in the details (only the Name is required) and click <span style={strongStyle}>Add Contact</span>.</li>
+        </ol>
+
+        <h3 style={h3Style}>Viewing, Editing &amp; Removing Contacts</h3>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>View full history:</span> Click any contact's name to open their detail page. You will see their <span style={strongStyle}>Total Lent</span>, <span style={strongStyle}>Total Borrowed</span>, and <span style={strongStyle}>Net Outstanding Balance</span> separated by currency, plus a full table of all loans with them.</li>
+          <li style={liStyle}><span style={strongStyle}>Edit details:</span> Click the pencil icon on a contact card to update phone numbers, notes, or KYC status. Changes automatically appear on all linked loans.</li>
+          <li style={liStyle}><span style={strongStyle}>Delete / Archive:</span> Clicking the trash icon deletes a contact if they have no loans. If they already have loans attached, they are safely archived instead so your loan history is never broken.</li>
+        </ul>
+      </div>
+
+      {/* 3. Loans */}
+      <div id="loans" style={cardStyle}>
+        <h2 style={h2Style}>3. Creating &amp; Managing Loans</h2>
+
+        <h3 style={h3Style}>How to Add a New Loan</h3>
+        <ol style={listStyle}>
+          <li style={liStyle}>Go to <span style={strongStyle}>Loans</span> and click <span style={strongStyle}>+ New Loan</span>.</li>
+          <li style={liStyle}>Select the <span style={strongStyle}>Person</span> (must be created in People first).</li>
+          <li style={liStyle}>
+            Choose the <span style={strongStyle}>Direction</span>:
+            <ul style={{ ...listStyle, marginTop: 6, marginBottom: 4 }}>
+              <li><span style={strongStyle}>I Lent (they owe me):</span> Money you gave out and expect back.</li>
+              <li><span style={strongStyle}>I Borrowed (I owe them):</span> Money you owe to a person or bank.</li>
+            </ul>
+          </li>
+          <li style={liStyle}>
+            Choose the <span style={strongStyle}>Institution Type</span>:
+            <ul style={{ ...listStyle, marginTop: 6, marginBottom: 4 }}>
+              <li><span style={strongStyle}>Non-Institutional (Friend / Informal):</span> Calculates daily interest using exact calendar days (Actual/365).</li>
+              <li><span style={strongStyle}>Institutional (Bank / Formal):</span> Calculates interest using the standard 30/360 banking convention.</li>
+            </ul>
+          </li>
+          <li style={liStyle}>Select the <span style={strongStyle}>Currency</span> (INR, EUR, USD, or GBP) and enter the <span style={strongStyle}>Principal Amount</span>.</li>
+          <li style={liStyle}>
+            Configure interest (leave at <span style={strongStyle}>0</span> for interest-free loans):
+            <ul style={{ ...listStyle, marginTop: 6, marginBottom: 4 }}>
+              <li><span style={strongStyle}>Interest Rate &amp; Period:</span> Defaults to <span style={strongStyle}>Yearly</span> (annual percentage rate). If you switch Period to Monthly, Weekly, or Daily, check the <span style={strongStyle}>Effective APR</span> preview shown right beneath the input to make sure it matches your agreement.</li>
+              <li><span style={strongStyle}>Interest Type:</span> Choose <span style={strongStyle}>Simple</span> or <span style={strongStyle}>Compound</span>.</li>
+            </ul>
+          </li>
+          <li style={liStyle}>
+            Set optional schedule dates:
+            <ul style={{ ...listStyle, marginTop: 6, marginBottom: 4 }}>
+              <li><span style={strongStyle}>Tenure (in Months):</span> Enter the number of months (e.g. 12) to automatically calculate a fixed EMI and generate an EMI schedule. Leave blank for flexible / open-ended loans.</li>
+              <li><span style={strongStyle}>Date Issued:</span> The date the money was actually handed over or disbursed.</li>
+              <li><span style={strongStyle}>EMI Start Date &amp; Due Date:</span> Used for EMI schedules and upcoming/overdue alerts. Both must be on or after the Date Issued.</li>
+            </ul>
+          </li>
+          <li style={liStyle}>Optionally add an <span style={strongStyle}>Upfront Charge</span> (e.g., Processing/Appraisal Fee), <span style={strongStyle}>Purpose</span>, and <span style={strongStyle}>Notes</span>, then click <span style={strongStyle}>Create Loan</span>.</li>
+        </ol>
+
+        <h3 style={h3Style}>Searching, Filtering &amp; Exporting Loans</h3>
+        <ul style={listStyle}>
+          <li style={liStyle}>Use the search box to filter by person name or purpose.</li>
+          <li style={liStyle}>Filter by <span style={strongStyle}>Direction</span>, <span style={strongStyle}>Currency</span>, or pick multiple statuses at once using the <span style={strongStyle}>All Statuses</span> checkbox menu (including a one-click <span style={strongStyle}>Open Only</span> shortcut for Active, Partial, and Overdue loans).</li>
+          <li style={liStyle}>Click <span style={strongStyle}>Export CSV</span> to download a spreadsheet of all loans.</li>
+        </ul>
+
+        <h3 style={h3Style}>Editing a Loan</h3>
+        <p style={pStyle}>
+          Open any loan and click <span style={strongStyle}>Edit Loan</span> to update terms such as principal, interest rate, tenure, EMI start date, or due date. Saving automatically recalculates the EMI, interest ledger, and balance.
+        </p>
+        <div style={tipStyle}>
+          <span style={strongStyle}>Currency Lock:</span> Once a loan has at least one payment or fee recorded, its currency is locked so mixed-currency mistakes cannot corrupt your totals.
+        </div>
+      </div>
+
+      {/* 4. Payments */}
+      <div id="payments" style={cardStyle}>
+        <h2 style={h2Style}>4. Recording &amp; Splitting Payments</h2>
+        <p style={pStyle}>
+          Open any active, partial, or overdue loan and click <span style={strongStyle}>+ Add Payment</span>. Payments cannot be dated before the loan's issue date or in the future.
+        </p>
+
+        <h3 style={h3Style}>Option A: Automatic Split (Default)</h3>
+        <p style={pStyle}>
+          Enter the <span style={strongStyle}>Total Cash Deducted</span>, payment date, method (Cash, Bank Transfer, UPI, Crypto, Other), optional TDS %, and notes. Shadow Debt automatically splits the payment in standard order:
+        </p>
+        <ol style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>1st — Pending Fees:</span> Clears any unpaid fees dated on or before the payment date (oldest first).</li>
+          <li style={liStyle}><span style={strongStyle}>2nd — Accrued Interest:</span> Pays off unpaid interest accrued up to the payment date.</li>
+          <li style={liStyle}><span style={strongStyle}>3rd — Principal:</span> Everything remaining reduces your principal balance.</li>
+        </ol>
+
+        <h3 style={h3Style}>Option B: Manual Split (Match Bank Statement)</h3>
+        <p style={pStyle}>
+          If your bank statement breaks down an EMI into exact numbers that differ slightly from the automatic calculation, tick <span style={strongStyle}>Manual Split (Match Bank Statement)</span> and enter:
+        </p>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Amount toward Principal</span></li>
+          <li style={liStyle}><span style={strongStyle}>Amount toward Interest</span></li>
+          <li style={liStyle}><span style={strongStyle}>Amount toward Fees</span> (optional — clears pending fees oldest first)</li>
+          <li style={liStyle}><span style={strongStyle}>Tax / GST Deducted by Bank</span> (optional)</li>
+        </ul>
+        <p style={pStyle}>
+          The sum of those components must equal the <span style={strongStyle}>Total Cash Deducted</span> so no money is ever lost or double-counted.
+        </p>
+
+        <h3 style={h3Style}>Deleting a Payment</h3>
+        <p style={pStyle}>
+          If you recorded a payment by mistake, click the red trash icon next to it in the <span style={strongStyle}>Payments</span> tab. The entire loan timeline recalculates immediately—even if the loan was previously marked <span style={strongStyle}>Settled</span>, deleting the payoff payment will reopen it with the accurate remaining balance.
+        </p>
+      </div>
+
+      {/* 5. Fees */}
+      <div id="fees" style={cardStyle}>
+        <h2 style={h2Style}>5. Fees, Penalties &amp; Taxes</h2>
+        <p style={pStyle}>
+          Use the <span style={strongStyle}>Fees &amp; Charges</span> tab inside a loan to track processing fees, appraisal charges, legal fees, or late payment penalties.
+        </p>
+        <ol style={listStyle}>
+          <li style={liStyle}>Click <span style={strongStyle}>+ Add Charge</span>.</li>
+          <li style={liStyle}>Choose the <span style={strongStyle}>Charge Type</span> and enter the <span style={strongStyle}>Date Incurred</span> (cannot be in the future).</li>
+          <li style={liStyle}>Enter the base <span style={strongStyle}>Amount</span> and optional <span style={strongStyle}>Tax Rate (%)</span> (for example, 18 for 18% GST).</li>
+          <li style={liStyle}>Click <span style={strongStyle}>Add Charge to Balance</span>.</li>
+        </ol>
+
+        <div style={tipStyle}>
+          <span style={strongStyle}>Why the Date Incurred matters:</span> Fees only apply from their incurred date onward. Adding a late penalty today will never rewrite the splits of payments you made last month. For upfront bank processing fees, set the Date Incurred to the loan's <span style={strongStyle}>Date Issued</span>. Once payments cover a fee, its badge automatically turns from yellow <span style={strongStyle}>PENDING</span> to green <span style={strongStyle}>PAID</span>.
+        </div>
+      </div>
+
+      {/* 6. Pre-Close / Cancel / Default */}
+      <div id="preclose" style={cardStyle}>
+        <h2 style={h2Style}>6. Pre-Closing, Cancelling &amp; Bad Debt</h2>
+        <p style={pStyle}>
+          On an open loan's detail page (or Loans list), you have three ways to close out a loan outside normal repayments:
+        </p>
+
+        <h3 style={h3Style}>Pre-Close Loan (Early Full Settlement)</h3>
+        <ol style={listStyle}>
+          <li style={liStyle}>Click <span style={strongStyle}>Pre-Close Loan</span> at the top of the loan page.</li>
+          <li style={liStyle}>Select the <span style={strongStyle}>Settlement Date</span> and optionally enter a <span style={strongStyle}>Pre-Closure Penalty</span> and <span style={strongStyle}>GST / Tax (%)</span>.</li>
+          <li style={liStyle}>The modal immediately shows a live quote with the exact balance as of that date plus penalty and tax. You can pick a <span style={strongStyle}>future date</span> to preview what it will cost to close the loan later.</li>
+          <li style={liStyle}>When you are ready to settle (for today or a past date), choose the payment method and click <span style={strongStyle}>Settle &amp; Close Loan</span>. The foreclosure fee and final payoff payment are recorded together and the loan becomes <span style={strongStyle}>Settled</span>.</li>
+        </ol>
+
+        <h3 style={h3Style}>Mark Default (Unrecoverable Bad Debt)</h3>
+        <p style={pStyle}>
+          If a borrower will never repay a loan, click <span style={strongStyle}>Mark Default</span>. Interest stops accruing on the write-off date, the remaining unpaid balance is preserved as <span style={strongStyle}>Bad Debt</span> on your Dashboard and Lifetime Loss chart, and it is removed from your active receivable totals.
+        </p>
+
+        <h3 style={h3Style}>Cancel vs. Delete</h3>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Cancel (on the Loans page):</span> Marks a loan as <span style={strongStyle}>Cancelled</span> and wipes its remaining balance to 0 while keeping the record for reference. Defaulted loans cannot be cancelled so your bad-debt history stays protected.</li>
+          <li style={liStyle}><span style={strongStyle}>Delete:</span> Permanently removes the loan, its payments, fees, interest ledger, and uploaded attachments. This cannot be undone.</li>
+        </ul>
+      </div>
+
+      {/* 7. Loan Tabs & Statements */}
+      <div id="loan-tabs" style={cardStyle}>
+        <h2 style={h2Style}>7. Loan Tabs, Documents &amp; Statements</h2>
+        <p style={pStyle}>Every loan page organizes its full history into six tabs:</p>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Payments:</span> Full payment history showing total cash paid, how much went to interest vs. principal, tax/TDS, and payment method or Bank Match tag.</li>
+          <li style={liStyle}><span style={strongStyle}>Fees &amp; Charges:</span> All upfront and penalty charges with GST and live Pending/Paid status.</li>
+          <li style={liStyle}><span style={strongStyle}>Attachments (Document Vault):</span> Upload signed agreements, ID proofs, or receipts (<span style={strongStyle}>JPG, PNG, WEBP, or PDF</span>). Files are stored privately and can be downloaded or deleted at any time.</li>
+          <li style={liStyle}><span style={strongStyle}>Interest Ledger:</span> Month-by-month breakdown showing opening balance, interest accrued in that period, and closing balance.</li>
+          <li style={liStyle}><span style={strongStyle}>Audit Log:</span> Chronological record of every loan edit, payment addition/deletion, fee change, statement export, and status change.</li>
+          <li style={liStyle}><span style={strongStyle}>EMI Schedule:</span> For loans with a tenure set, displays every expected installment date with projected interest, upfront fees, principal, and remaining balance.</li>
+        </ul>
+
+        <h3 style={h3Style}>Exporting an Official Loan Statement</h3>
+        <p style={pStyle}>
+          At the top-right of any loan page, open the <span style={strongStyle}>Export Statement</span> dropdown and choose <span style={strongStyle}>PDF</span>, <span style={strongStyle}>Excel</span>, or <span style={strongStyle}>Text</span>. The statement includes party details, principal, interest rate, principal/interest/tax paid, current balance due, and full transaction history.
+        </p>
+      </div>
+
+      {/* 8. Interest & EMI Math */}
+      <div id="interest" style={cardStyle}>
+        <h2 style={h2Style}>8. How Interest &amp; EMIs Are Calculated</h2>
+        <p style={pStyle}>
+          Whenever you add, edit, or delete a payment or fee, Shadow Debt replays the entire loan from its issue date up to today so balances are always exact.
+        </p>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Simple Interest:</span> Accrues only on your remaining unpaid principal. Unpaid interest does not earn interest on itself.</li>
+          <li style={liStyle}><span style={strongStyle}>Compound Interest:</span> Unpaid interest rolls into the next period's opening balance at the end of each compounding period. Standard <span style={strongStyle}>Yearly (APR)</span> bank loans compound <span style={strongStyle}>monthly</span> (month-end rests), matching how real bank loans roll unpaid monthly interest into the next month. Mid-month partial payments never trigger premature compounding.</li>
+          <li style={liStyle}><span style={strongStyle}>Day Count:</span> Informal loans count exact calendar days out of 365 (<span style={strongStyle}>Actual/365</span>). Institutional/bank loans use the standard <span style={strongStyle}>30/360</span> banking convention (every full month counts as 30 days, including end-of-February handling).</li>
+          <li style={liStyle}><span style={strongStyle}>Fixed EMI:</span> When you set a tenure in months, Shadow Debt calculates the standard reducing-balance monthly installment automatically and updates it whenever you edit principal, rate, period, or tenure.</li>
+        </ul>
+      </div>
+
+      {/* 9. Dashboard */}
+      <div id="dashboard" style={cardStyle}>
+        <h2 style={h2Style}>9. Dashboard, Charts &amp; Monthly Snapshots</h2>
+        <p style={pStyle}>
+          The Dashboard gives you an instant health check of your lending and borrowing, with every total grouped cleanly by currency (INR, EUR, USD, GBP are never mixed together).
+        </p>
+
+        <h3 style={h3Style}>Summary &amp; Health Cards</h3>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Total Receivable / Total Payable:</span> Current unpaid balance across open lent and borrowed loans, plus active loan counts.</li>
+          <li style={liStyle}><span style={strongStyle}>Overdue &amp; Settled:</span> Quick counts of loans past due (or behind on EMIs) and loans fully paid off.</li>
+          <li style={liStyle}><span style={strongStyle}>Net Principal Balance:</span> Receivable minus Payable per currency (green when others owe you more; red when you owe more).</li>
+          <li style={liStyle}><span style={strongStyle}>Expected Monthly Cashflow:</span> Net expected monthly EMI inflow minus outflow.</li>
+          <li style={liStyle}><span style={strongStyle}>Interest Accrued (Active Lent):</span> Interest accrued so far on your open lent loans.</li>
+          <li style={liStyle}><span style={strongStyle}>Total Bad Debt (Defaulted):</span> Total unrecoverable lent capital across defaulted loans.</li>
+        </ul>
+
+        <h3 style={h3Style}>18-Month Trend Chart</h3>
+        <p style={pStyle}>
+          The line chart tracks your journey toward being debt-free over the last 18 months:
+        </p>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Outstanding Lent (Green):</span> Unpaid principal still owed to you at each month-end.</li>
+          <li style={liStyle}><span style={strongStyle}>Outstanding Borrowed (Orange):</span> Unpaid principal you still owe at each month-end—watch this drop toward zero as you make payments.</li>
+          <li style={liStyle}><span style={strongStyle}>Lifetime Loss — Defaults (Red dashed):</span> Running lifetime total of lent money lost to defaults so you never lose sight of bad debt.</li>
+        </ul>
+        <p style={pStyle}>
+          If you have loans in multiple currencies, a currency dropdown appears in the top-right corner of the chart card so you can inspect each currency separately.
+        </p>
+
+        <h3 style={h3Style}>Historical Month Picker</h3>
+        <p style={pStyle}>
+          Use the month selector at the top-right of the Dashboard to view a <span style={strongStyle}>true portfolio snapshot</span> as of the end of any of the last 12 months—showing what your balances, overdue counts, bad debt, and targets actually looked like on that date. Switch back to <span style={strongStyle}>All-Time Summary</span> for today's live view.
+        </p>
+      </div>
+
+      {/* 10. Targets */}
+      <div id="targets" style={cardStyle}>
+        <h2 style={h2Style}>10. Monthly Payment Targets</h2>
+        <p style={pStyle}>
+          Targets help you stay on track with monthly repayment or collection goals.
+        </p>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Overall Monthly Target:</span> Click <span style={strongStyle}>Set Target</span> on the Dashboard, pick a currency, and enter your target monthly payment total across all loans in that currency.</li>
+          <li style={liStyle}><span style={strongStyle}>Per-Loan Target:</span> Open any specific loan and click <span style={strongStyle}>Set Target</span> to set a dedicated monthly goal for that loan.</li>
+          <li style={liStyle}><span style={strongStyle}>Tracking Progress:</span> Progress bars appear on both the Dashboard and the loan page, turning green once you reach 100% for the selected month.</li>
+        </ul>
+      </div>
+
+      {/* 11. Alerts */}
+      <div id="alerts" style={cardStyle}>
+        <h2 style={h2Style}>11. Alerts &amp; Reminders</h2>
+        <p style={pStyle}>
+          Shadow Debt checks your loans automatically every day and raises alerts when action is needed:
+        </p>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Overdue (Red):</span> Triggered when a loan passes its final due date or falls behind on scheduled EMIs.</li>
+          <li style={liStyle}><span style={strongStyle}>Due Soon (Yellow):</span> Triggered when an upcoming EMI or final payoff date is within 7 days.</li>
+          <li style={liStyle}><span style={strongStyle}>Partial Reminder (Blue):</span> Shows the remaining balance after a partial repayment, or a one-time <span style={strongStyle}>LOAN SETTLED</span> confirmation when a loan is fully paid off.</li>
+        </ul>
+        <p style={pStyle}>
+          On the <span style={strongStyle}>Alerts</span> page, click the checkmark on any alert to dismiss it (or click <span style={strongStyle}>Dismiss All</span>). Dismissed alerts stay dismissed for that event, and overdue alerts automatically clear once you catch up on payments. Toggle <span style={strongStyle}>Show Dismissed</span> anytime to review past notices.
+        </p>
+      </div>
+
+      {/* 12. Backup & Restore */}
+      <div id="backup-restore" style={cardStyle}>
+        <h2 style={h2Style}>12. Backing Up &amp; Restoring Your Data</h2>
+        <p style={pStyle}>
+          Your data stays private on your own machine, so taking regular backups protects you against hardware failure or accidental deletions. A yellow reminder banner appears on the Dashboard if more than 24 hours have passed since your last backup.
+        </p>
+
+        <h3 style={h3Style}>How to Create &amp; Download a Backup</h3>
+        <ol style={listStyle}>
+          <li style={liStyle}>Go to <span style={strongStyle}>Backup</span> in the sidebar (or click <span style={strongStyle}>Backup Now</span> on the Dashboard banner).</li>
+          <li style={liStyle}>Click <span style={strongStyle}>Run Full Backup Now</span> and confirm.</li>
+          <li style={liStyle}>Click <span style={strongStyle}>Download ZIP</span> next to any backup in the history table to save a complete copy (all contacts, loans, payments, fees, targets, and uploaded documents) to another drive or cloud folder.</li>
+        </ol>
+
+        <h3 style={h3Style}>How to Restore a Backup</h3>
+        <ol style={listStyle}>
+          <li style={liStyle}>Go to <span style={strongStyle}>Restore</span> in the sidebar.</li>
+          <li style={liStyle}>Click <span style={strongStyle}>Choose Backup File</span> and select either:
+            <ul style={{ ...listStyle, marginTop: 6, marginBottom: 4 }}>
+              <li>A <span style={strongStyle}>.zip</span> backup archive — restores both your records and all uploaded documents.</li>
+              <li>A <span style={strongStyle}>data_*.json</span> file — restores your database records only.</li>
+            </ul>
+          </li>
+          <li style={liStyle}>Confirm the prompt. Shadow Debt automatically saves a safety backup of your current data first, validates the file, and restores everything cleanly in one step.</li>
+        </ol>
+
+        <div style={warnStyle}>
+          <span style={strongStyle}>Important:</span> Restoring replaces all current contacts, loans, payments, and targets with the contents of the backup file. Your login username and password are never overwritten during a restore.
+        </div>
+      </div>
+
+      {/* 13. Profile & Security */}
+      <div id="profile" style={cardStyle}>
+        <h2 style={h2Style}>13. Profile, Theme &amp; Account Security</h2>
+        <ul style={listStyle}>
+          <li style={liStyle}><span style={strongStyle}>Profile Picture:</span> Open <span style={strongStyle}>Settings &amp; Profile</span> from the bottom of the sidebar and click <span style={strongStyle}>Upload New Picture</span> (JPG, PNG, or WEBP).</li>
+          <li style={liStyle}><span style={strongStyle}>Change Username:</span> Enter your new username, confirm your <span style={strongStyle}>current password</span>, and click <span style={strongStyle}>Update Name</span>.</li>
+          <li style={liStyle}><span style={strongStyle}>Change Password:</span> Enter your current password and a new password (at least 8 characters and different from your old one), then click <span style={strongStyle}>Update Password</span>. Changing your password automatically signs out any older sessions on other devices.</li>
+          <li style={liStyle}><span style={strongStyle}>Light / Dark Theme:</span> Click the <span style={strongStyle}>Dark / Light</span> toggle at the bottom of the sidebar. Your preference is saved to your account.</li>
+        </ul>
+      </div>
     </div>
   );
 }
-
-export default Help;

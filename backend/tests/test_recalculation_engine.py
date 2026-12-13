@@ -150,8 +150,10 @@ def test_30_360_us_end_of_february_rules():
     assert get_30_360_days(date(2026, 1, 31), date(2026, 3, 31)) == 60
 
 
-def test_compound_interest_capitalizes_only_at_period_boundary(db):
-    # Yearly compound at 12% on 100,000 -> no mid-year compounding; 1000/mo across year 1
+def test_compound_interest_monthly_rests_for_yearly_apr(db):
+    # 12% p.a. (yearly APR) compound with 30/360 uses monthly rests:
+    # Jan: 100,000 * 1% = 1,000.00 -> capitalizes Feb 1 to 101,000.00
+    # Feb: 101,000 * 1% = 1,010.00 -> total interest = 2,010.00
     loan = _make_loan(
         db,
         interest_type=InterestType.compound,
@@ -159,14 +161,13 @@ def test_compound_interest_capitalizes_only_at_period_boundary(db):
         day_count_method=DayCountMethod.bank_30_360,
         date_issued=date(2026, 1, 1),
     )
-    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2027, 1, 1))
-    yr1 = _reload_loan(db, loan.id)
-    assert Decimal(str(yr1["total_interest"])) == Decimal("12000.00")
+    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2026, 2, 1))
+    m1 = _reload_loan(db, loan.id)
+    assert Decimal(str(m1["total_interest"])) == Decimal("1000.00")
 
-    # Month 1 of year 2 compounds on 112,000 -> 1,120.00 (total 13,120.00)
-    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2027, 2, 1))
-    yr2_m1 = _reload_loan(db, loan.id)
-    assert Decimal(str(yr2_m1["total_interest"])) == Decimal("13120.00")
+    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2026, 3, 1))
+    m2 = _reload_loan(db, loan.id)
+    assert Decimal(str(m2["total_interest"])) == Decimal("2010.00")
 
 
 def test_automatic_fee_waterfall_and_manual_fee_payment(db):
@@ -284,21 +285,31 @@ def test_create_loan_respects_supplied_emi_amount(db):
     assert Decimal(str(auto.emi_amount)) == Decimal("8884.88")
 
 
-def test_compound_interest_calendar_boundary_mid_year_loan(db):
-    # Issued Jul 1 at 12% yearly compound (30/360): accrues 6,000 simple through Jan 1,
-    # capitalizes on Jan 1 (calendar boundary) to 106,000 -> 1,060 in Jan 2027 (#74)
+def test_compound_interest_does_not_capitalize_mid_month_on_payment(db):
+    # Jan 1-16 (15d): 500.00 accrued; 100.00 payment leaves 400.00 unpaid in-period
+    # Jan 16-Feb 1 (15d): still accrues on 100,000 (500.00, NOT 502.00)
+    # Feb 1: unpaid 900.00 capitalizes -> Feb accrues on 100,900 = 1,009.00 (total 2,009.00)
     loan = _make_loan(
         db,
         interest_type=InterestType.compound,
         interest_period=InterestPeriod.yearly,
         day_count_method=DayCountMethod.bank_30_360,
-        date_issued=date(2026, 7, 1),
+        date_issued=date(2026, 1, 1),
     )
-    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2027, 1, 1))
-    assert Decimal(str(_reload_loan(db, loan.id)["total_interest"])) == Decimal("6000.00")
+    p1 = Payment(
+        loan_id=loan.id,
+        amount=Decimal("100.00"),
+        payment_date=date(2026, 1, 16),
+        method=PaymentMethod.upi,
+    )
+    db.add(p1)
+    db.flush()
 
-    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2027, 2, 1))
-    assert Decimal(str(_reload_loan(db, loan.id)["total_interest"])) == Decimal("7060.00")
+    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2026, 2, 1))
+    assert Decimal(str(_reload_loan(db, loan.id)["total_interest"])) == Decimal("1000.00")
+
+    recalculate_loan_state(db, str(loan.id), commit=False, as_of=date(2026, 3, 1))
+    assert Decimal(str(_reload_loan(db, loan.id)["total_interest"])) == Decimal("2009.00")
 
 
 def test_future_dated_payment_fee_and_preclose_rejected_but_quote_allowed(db):

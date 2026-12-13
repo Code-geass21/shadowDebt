@@ -22,21 +22,16 @@ def _get_next_month_start(current_date: date) -> date:
 
 def _next_compound_boundary(current_date: date, period: str) -> date:
     """
-    Calendar-aligned compounding boundaries (#74):
+    Calendar-aligned compounding boundaries:
     - daily: next calendar day
     - weekly: next Monday
-    - monthly: 1st of next calendar month
-    - yearly: January 1st of next calendar year
-    Convention is intentionally calendar-aligned (matching standard bank
-    month-end / year-end posting) rather than loan-anniversary based.
+    - monthly / yearly (APR): 1st of next calendar month (standard monthly rests)
     """
     if period == "daily":
         return current_date + timedelta(days=1)
     if period == "weekly":
         days_to_next_week = 7 - current_date.weekday()
         return current_date + timedelta(days=days_to_next_week)
-    if period == "yearly":
-        return date(current_date.year + 1, 1, 1)
     return _get_next_month_start(current_date)
 
 
